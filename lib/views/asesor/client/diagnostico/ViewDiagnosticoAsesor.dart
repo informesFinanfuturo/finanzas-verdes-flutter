@@ -13,6 +13,13 @@ import 'package:intl/intl.dart';
 import 'package:finanzas_verdes/services/diagnostico_pdf_service.dart';
 import 'package:finanzas_verdes/views/asesor/client/diagnostico/seleccionarAlternativaDiagnostico.dart';
 
+Map<String, dynamic>? alternativaDiagnosticoPorActivo(
+  Map<int, Map<String, dynamic>> alternativas,
+  int? idActivo,
+) {
+  return idActivo == null ? null : alternativas[idActivo];
+}
+
 class Viewdiagnosticoasesor extends StatefulWidget {
   const Viewdiagnosticoasesor({super.key});
 
@@ -1482,8 +1489,11 @@ class _ViewdiagnosticoasesorState
     final idActivo = _toInt(activo["id_activo"],);
 
     return Obx(() {
-      final referencia = idActivo == null ? null :
-          alternativasSeleccionadas[idActivo]?['consumo_referencia_ia'];
+      final alternativa = alternativaDiagnosticoPorActivo(
+        alternativasSeleccionadas,
+        idActivo,
+      );
+      final referencia = alternativa?['consumo_referencia_ia'];
       final consumoReferencia = referencia is Map
           ? _toNullableDouble(referencia['valor']) : null;
       final metricas = _getMetricasVisualesActivo(activo,);
@@ -1653,7 +1663,7 @@ class _ViewdiagnosticoasesorState
                 ),
                 if (!_coberturaV3 || metricas['consumo_energia_proyectado_mes'] != null)
                   _miniMetric(
-                    alternativasSeleccionadas[idActivo]?['evaluacion_v3'] is Map ? 'Consumo de energía proyectado' : 'Consumo proyectado citado por diagnóstico IA (sin verificar)',
+                    alternativa?['evaluacion_v3'] is Map ? 'Consumo de energía proyectado' : 'Consumo proyectado citado por diagnóstico IA (sin verificar)',
                     _formatMeasurement(metricas['consumo_energia_proyectado_mes'], 'kWh/mes'),
                   ),
                 if (_coberturaV3 && metricas['consumo_agua_proyectado_mes'] != null)
