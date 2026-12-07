@@ -2,9 +2,14 @@ import 'dart:convert';
 
 import 'package:finanzas_verdes/controllers/ClientController.dart';
 import 'package:finanzas_verdes/main.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:flutter/foundation.dart';
+
+// Notifica a las pantallas interesadas solo despues de una cancelacion exitosa.
+final _cancelacionesVisitas = ValueNotifier<int>(0);
+ValueListenable<int> get cancelacionesVisitas => _cancelacionesVisitas;
 
 Future<void> createCalendarioApi({
   required String titulo,
@@ -101,6 +106,7 @@ Future<void> eliminarCalendarioApi(int id) async {
 
     if (response.statusCode == 200) {
       print("Agenda eliminada correctamente");
+      _cancelacionesVisitas.value++;
       getClientsAgendaApi();
       return;
     }

@@ -1,3 +1,5 @@
+import 'package:finanzas_verdes/views/shared/catalog_product_photo.dart';
+import 'dart:async';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/asesorRoutes.dart';
 import 'package:finanzas_verdes/controllers/ClientController.dart';
@@ -20,6 +22,11 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
   final ClientController cliente = Get.find<ClientController>();
   bool cargando = false;
   bool guardando = false;
+  bool esV3 = false;
+  bool evaluando = false;
+  String? errorEvaluacion;
+  Timer? _temporizadorEvaluacion;
+  int _revisionEvaluacion = 0;
   String? error;
   List<Map<String, dynamic>> lineas = [];
   List<Map<String, dynamic>> disponibles = [];
@@ -35,6 +42,13 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) cargar();
     });
+  }
+
+  @override
+  void dispose() {
+    _temporizadorEvaluacion?.cancel();
+    _revisionEvaluacion++;
+    super.dispose();
   }
 
   static int? entero(dynamic valor) {
@@ -60,13 +74,16 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
   Future<void> cargar() async {
     final id = entero(cliente.ProcesoFve['id_proceso']);
     if (id == null || cargando) return;
-    setState(() { cargando = true; error = null; });
+    _temporizadorEvaluacion?.cancel();
+    _revisionEvaluacion++;
+    setState(() { cargando = true; error = null; evaluando = false; errorEvaluacion = null; });
     try {
       final p = await obtenerProcesoFveApi(idProceso: id);
       final respuesta = await obtenerSeleccionFveApi(idProceso: id);
       if (!mounted) return;
       cliente.setProcesoFve(p);
       setState(() {
+        esV3 = respuesta['es_v3'] == true;
         lineas = (respuesta['lineas'] as List<dynamic>? ?? [])
             .whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         disponibles = (respuesta['activos_disponibles'] as List<dynamic>? ?? [])
@@ -91,20 +108,22 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
       idActivo: idActivo,
       seleccionActual: actual['id_item'] == null ? null : {'id_item': actual['id_item']},
     );
-    if (alternativa == null || !mounted) return;
+    if (alternativa == null || !mounted || guardando || cargando || indice >= lineas.length || entero(lineas[indice]['id_activo']) != idActivo) return;
     final idItem = entero(alternativa['id_item']);
     if (idItem == null) return;
     final proveedor = mapa(alternativa['proveedor']);
     setState(() {
-      lineas[indice] = {...actual,
+      lineas[indice] = {...lineas[indice],
         'id_item': idItem,
         'nombre_producto': alternativa['nombre'],
         'nombre_proveedor': proveedor['nombre'] ?? alternativa['nombre_proveedor'],
         'precio_base': alternativa['precio_base'],
         'disponible': alternativa['disponible'] == true,
         'origen': 'asesor_fve',
+        if (esV3) ...{'estado_ambiental': 'pendiente_dato', 'metricas': null, 'ra07': null, 'referencia_evaluacion': null},
       };
     });
+    _programarEvaluacion();
   }
 
   Future<void> agregarActivo() async {
@@ -134,11 +153,15 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
                   'activo_nombre': a['nombre'],
                   'id_item': null,
                   'nombre_producto': null,
-                  'cantidad': 1,
+                  'cantidad': entero(a['cantidad_maxima']),
+                  'cantidad_maxima': a['cantidad_maxima'],
+                  'cantidad_existente': a['cantidad_existente'],
+                  'cantidad_evaluada': a['cantidad_evaluada'],
                   'origen': 'asesor_fve',
                   'disponible': false,
                 }));
                 Navigator.pop(ctx);
+                _programarEvaluacion();
               },
             ),
         ],
@@ -149,11 +172,69 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
   List<Map<String, dynamic>> payload() => lineas.map((l) => {
     'id_activo': entero(l['id_activo']),
     'id_item': entero(l['id_item']),
-    'cantidad': entero(l['cantidad']) ?? 1,
+    'cantidad': entero(l['cantidad']),
   }).toList();
 
+  bool _cantidadCorrecta(Map<String,dynamic> l) {
+    final q = entero(l['cantidad']);
+    final max = esV3 ? entero(l['cantidad_maxima']) : 1;
+    return q != null && max != null && q >= 1 && q <= max;
+  }
+
+  bool _confirmable(Map<String,dynamic> l) =>
+      _cantidadCorrecta(l) && entero(l['id_item']) != null && l['disponible'] == true &&
+      (!esV3 || l['estado_ambiental'] == 'elegible');
+
+  void _cambiarCantidad(int indice, int cantidad) {
+    if (guardando || cargando || indice >= lineas.length) return;
+    final l = lineas[indice];
+    final max = esV3 ? entero(l['cantidad_maxima']) : 1;
+    if (max == null || cantidad < 1 || cantidad > max) return;
+    setState(() => lineas[indice] = {...l, 'cantidad':cantidad,
+      if (esV3) ...{'estado_ambiental':'pendiente_dato','metricas':null,'ra07':null,'referencia_evaluacion':null}});
+    _programarEvaluacion();
+  }
+
+  void _programarEvaluacion() {
+    if (!esV3 || !mounted) return;
+    _temporizadorEvaluacion?.cancel();
+    final revision = ++_revisionEvaluacion;
+    final id = entero(cliente.ProcesoFve['id_proceso']);
+    if (id == null || lineas.isEmpty || lineas.any((l)=>!_cantidadCorrecta(l))) {
+      setState(() { evaluando=false; errorEvaluacion=null; });
+      return;
+    }
+    final datos=payload();
+    setState(() { evaluando=true; errorEvaluacion=null; });
+    _temporizadorEvaluacion=Timer(const Duration(milliseconds: 300), () async {
+      try {
+        final r=await evaluarSeleccionFveApi(idProceso:id,lineas:datos);
+        if(!mounted || revision!=_revisionEvaluacion || entero(cliente.ProcesoFve['id_proceso'])!=id)return;
+        final nuevas=(r['lineas'] as List<dynamic>? ?? []).whereType<Map>()
+          .map((e)=>Map<String,dynamic>.from(e)).toList();
+        setState(() { lineas=nuevas; evaluando=false; });
+      } catch(e) {
+        if(!mounted || revision!=_revisionEvaluacion)return;
+        setState(() { evaluando=false; errorEvaluacion=texto(e); });
+      }
+    });
+  }
+
+  String _estadoAmbiental(Map<String,dynamic> l) {
+    if (entero(l['id_item']) == null) return 'Tecnología sin elegir';
+    if (l['disponible'] != true) return 'Producto no disponible';
+    if (!esV3) return 'Lista para la propuesta';
+    switch(l['estado_ambiental']) {
+      case 'elegible': return 'Elegible';
+      case 'no_elegible': return 'No elegible';
+      case 'no_alcanza_umbral': return 'No alcanza el umbral';
+      case 'fuera_alcance': return 'Fuera del alcance';
+      default: return evaluando ? 'Calculando evaluación' : 'Pendiente de datos';
+    }
+  }
+
   Future<void> guardar({required bool confirmar}) async {
-    if (guardando) return;
+    if (guardando || cargando || (confirmar && (evaluando || errorEvaluacion != null))) return;
     final id = entero(cliente.ProcesoFve['id_proceso']);
     if (id == null) return;
     if (lineas.isEmpty) {
@@ -162,19 +243,21 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
       ));
       return;
     }
-    if (confirmar && lineas.any((l) => entero(l['cantidad']) != 1)) {
+    if (lineas.any((l) => !_cantidadCorrecta(l))) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Hay cantidades heredadas distintas de 1. Corrígelas explícitamente antes de confirmar.'),
+        content: Text('Revisa las cantidades de reemplazo antes de guardar.'),
       ));
       return;
     }
-    if (confirmar && lineas.any((l) => entero(l['id_item']) == null || l['disponible'] != true)) {
+    if (confirmar && lineas.any((l) => !_confirmable(l))) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Selecciona productos disponibles para todos los activos.'),
+        content: Text('Selecciona productos disponibles y con evaluación válida para todos los activos.'),
       ));
       return;
     }
-    setState(() => guardando = true);
+    _temporizadorEvaluacion?.cancel();
+    _revisionEvaluacion++;
+    setState(() { guardando = true; evaluando = false; });
     try {
       if (confirmar) {
         await confirmarSeleccionFveApi(idProceso: id, lineas: payload());
@@ -194,6 +277,24 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
     } finally {
       if (mounted) setState(() => guardando = false);
     }
+  }
+
+  Future<void> continuarSinReemplazos() async {
+    if(!esV3 || guardando || cargando)return;
+    final id=entero(cliente.ProcesoFve['id_proceso']);if(id==null)return;
+    final si=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Continuar solo con expansión'),
+      content:const Text('No se incluirán reemplazos en esta selección. El siguiente paso permitirá agregar equipos nuevos; el inventario y el diagnóstico no cambiarán.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancelar')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Continuar'))]));
+    if(si!=true||!mounted)return;
+    _temporizadorEvaluacion?.cancel();_revisionEvaluacion++;
+    setState((){guardando=true;evaluando=false;});
+    try{
+      await confirmarSeleccionFveApi(idProceso:id,lineas:[],sinReemplazos:true);
+      await cargar();
+    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(texto(e))));}
+    finally{if(mounted)setState(()=>guardando=false);}
   }
 
   // FVE_ORIGEN_NAVEGACION: siempre consultar el diagnostico original.
@@ -262,6 +363,11 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
     final existe = idItem != null;
     final disponible = existe && l['disponible'] == true;
     final unidades = entero(l['cantidad']) ?? 0;
+    final maximo = esV3 ? entero(l['cantidad_maxima']) : 1;
+    final listo = _confirmable(l);
+    final metricas = mapa(l['metricas']);
+    final precioUnitario = num.tryParse('${l['precio_base']}');
+    final subtotal = precioUnitario == null || unidades <= 0 ? null : precioUnitario * unidades;
     final oscuro = controller.isDark.value;
     final verde = oscuro ? const Color(0xFF8DDDB1) : const Color(0xFF166341);
     final fondoNuevo = oscuro ? const Color(0xFF173A30) : const Color(0xFFEDF8F0);
@@ -298,18 +404,20 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
       titulo: 'EQUIPO ACTUAL DEL DIAGNÓSTICO',
       nombre: texto(l['activo_nombre'], 'Activo sin nombre'),
       destino: false,
-      detalle: const SizedBox.shrink(),
+      detalle: esV3 ? Text('Unidades existentes: ${entero(l['cantidad_existente']) ?? 'Pendiente'}', style:TextStyle(fontSize:12,color:Global.textSecondary)) : const SizedBox.shrink(),
     );
     final destino = panel(
-      titulo: 'TECNOLOGÍA VERDE',
+      titulo: esV3 && !listo ? 'TECNOLOGÍA PROPUESTA' : 'TECNOLOGÍA VERDE',
       nombre: existe ? texto(l['nombre_producto'], 'Producto #$idItem') : 'Aún no se eligió un producto',
       destino: true,
       detalle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (existe) ...[
+          CatalogProductPhoto(idItem: idItem, nombre: texto(l['nombre_producto'], 'Producto'), height: 140),
+          const SizedBox(height: 9),
           Text('Proveedor: ${texto(l['nombre_proveedor'], 'No identificado')}',
             style: TextStyle(fontSize: 12, color: Global.text)),
           const SizedBox(height: 3),
-          Text('Precio del catálogo: ${precio(l['precio_base'])}',
+          Text('Precio unitario del catálogo: ${precio(l['precio_base'])}',
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: verde)),
           if (!disponible) ...[
             const SizedBox(height: 10),
@@ -337,11 +445,10 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
                 fontWeight: FontWeight.w800, letterSpacing: .3)),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(color: disponible ? fondoNuevo : fondoAviso, borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: disponible ? bordeNuevo : colorAviso.withOpacity(.4))),
-              child: Text(!existe ? 'Tecnología sin elegir' :
-                (disponible ? 'Lista para la propuesta' : 'Producto no disponible'),
-                style: TextStyle(color: disponible ? verde : colorAviso,
+              decoration: BoxDecoration(color: listo ? fondoNuevo : fondoAviso, borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: listo ? bordeNuevo : colorAviso.withOpacity(.4))),
+              child: Text(_estadoAmbiental(l),
+                style: TextStyle(color: listo ? verde : colorAviso,
                   fontSize: 11, fontWeight: FontWeight.w700)),
             ),
           ]),
@@ -362,28 +469,35 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
               Expanded(child: destino),
             ]);
           }),
-          if (unidades != 1) ...[
-            const SizedBox(height: 12),
-            Container(width: double.infinity, padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: fondoAviso,
-                border: Border.all(color: colorAviso.withOpacity(.5)),
-                borderRadius: BorderRadius.circular(10)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Revisar cantidad heredada: $unidades',
-                  style: TextStyle(fontWeight: FontWeight.w800, color: colorAviso)),
-                const SizedBox(height: 5),
-                Text('El ahorro se evalúa por activo, pero esta selección tiene varias unidades. Para evitar métricas inconsistentes, confirma un único reemplazo por activo. No se modificará el dato hasta guardar.',
-                  style: TextStyle(fontSize: 12, color: colorAviso)),
-                if (editable)
-                  TextButton.icon(
-                    onPressed: guardando ? null : () => setState(() {
-                      lineas[indice] = {...lineas[indice], 'cantidad': 1};
-                    }),
-                    icon: const Icon(Icons.rule, size: 17),
-                    label: const Text('Corregir a 1 reemplazo'),
-                  ),
-              ]),
-            ),
+          const SizedBox(height: 12),
+          Wrap(spacing: 16, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Cantidad a reemplazar', style:TextStyle(color:Global.text,fontWeight:FontWeight.w600)),
+            if (editable) IconButton(
+              tooltip:'Reducir cantidad',
+              onPressed: guardando || cargando || unidades <= 1 ? null : () => _cambiarCantidad(indice,unidades-1),
+              icon:const Icon(Icons.remove_circle_outline)),
+            Text('$unidades',style:TextStyle(color:Global.text,fontSize:18,fontWeight:FontWeight.w800)),
+            if (editable) IconButton(
+              tooltip:'Aumentar cantidad',
+              onPressed:guardando || cargando || maximo==null || unidades>=maximo ? null : () => _cambiarCantidad(indice,unidades+1),
+              icon:const Icon(Icons.add_circle_outline)),
+            if(esV3) Text('Máximo: ${maximo ?? 'Pendiente'}',style:TextStyle(color:Global.textSecondary,fontSize:12)),
+            Text('Inversión: ${precio(subtotal)}',style:TextStyle(color:verde,fontWeight:FontWeight.w700)),
+          ]),
+          if (!_cantidadCorrecta(l)) ...[
+            Text('Cantidad pendiente o superior a la disponible.',style:TextStyle(color:colorAviso,fontSize:12)),
+            if(editable && maximo!=null) TextButton(
+              onPressed:guardando?null:()=>_cambiarCantidad(indice,maximo),child:Text('Usar $maximo unidades')),
+          ],
+          if (esV3 && metricas.isNotEmpty && l['estado_ambiental']=='elegible') ...[
+            const SizedBox(height:8),
+            Wrap(spacing:14,runSpacing:6,children:[
+              if (metricas['reduccion_energia'] is num && (metricas['reduccion_energia'] as num)>0)
+                Text('Energía: ${NumberFormat('#,##0.##','es_CO').format(metricas['reduccion_energia'])} kWh/mes',style:TextStyle(color:Global.text,fontSize:12)),
+              if (metricas['reduccion_agua'] is num && (metricas['reduccion_agua'] as num)>0)
+                Text('Agua: ${NumberFormat('#,##0.##','es_CO').format(metricas['reduccion_agua'])} m³/mes',style:TextStyle(color:Global.text,fontSize:12)),
+              Text('Ahorro mensual: ${metricas['ahorro_economico_mensual']==null?'No disponible':precio(metricas['ahorro_economico_mensual'])}',style:TextStyle(color:verde,fontSize:12,fontWeight:FontWeight.w600)),
+            ]),
           ],
           if (editable) ...[
             const SizedBox(height: 10),
@@ -395,7 +509,7 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
               ),
               if (lineas.length > 1)
                 TextButton.icon(
-                  onPressed: guardando ? null : () => setState(() => lineas.removeAt(indice)),
+                  onPressed: guardando ? null : () {setState(() => lineas.removeAt(indice));_programarEvaluacion();},
                   icon: const Icon(Icons.remove_circle_outline, size: 17),
                   label: const Text('Quitar de la negociación'),
                 ),
@@ -495,13 +609,15 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
                         style: TextStyle(color: Global.textSecondary)),
                     ])),
                 const SizedBox(height: 9),
-                Text('Un reemplazo por activo. La cantidad no se elige aquí: una cantidad libre puede distorsionar la inversión frente al ahorro estimado.',
+                Text(esV3 ? 'Selecciona la cantidad a reemplazar, hasta el máximo evaluado y disponible.' : 'Confirma un reemplazo por activo en esta evaluación anterior.',
                   style: TextStyle(color: Global.textSecondary, fontSize: 12)),
               ],
               if (lineas.isEmpty)
                 Padding(padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text('Este diagnóstico aún no tiene una selección guardada para FVE. Vuelve al diagnóstico, elige los productos y pulsa "Guardar selección para FVE".',
+                  child: Text(esV3?'Sin reemplazos seleccionados. Puedes añadir activos del diagnóstico o continuar con expansión.':'Este diagnóstico aún no tiene una selección guardada para FVE. Vuelve al diagnóstico, elige los productos y pulsa "Guardar selección para FVE".',
                     style: TextStyle(color: Global.textSecondary))),
+              if (evaluando) const LinearProgressIndicator(),
+              if (errorEvaluacion!=null) Wrap(crossAxisAlignment:WrapCrossAlignment.center,children:[Text(errorEvaluacion!,style:const TextStyle(color:Colors.red)),TextButton(onPressed:_programarEvaluacion,child:const Text('Reintentar evaluación'))]),
               for (int i = 0; i < lineas.length; i++) fila(i, esConfirmacion),
               if (esConfirmacion) ...[
                 const SizedBox(height: 14),
@@ -511,11 +627,12 @@ class _ProcesofveasesorState extends State<Procesofveasesor> {
                   OutlinedButton(onPressed: guardando ? null : () => guardar(confirmar: false),
                     child: const Text('Guardar cambios')),
                   FilledButton.icon(
-                    onPressed: guardando || lineas.isEmpty || lineas.any((l) =>
-                      entero(l['id_item']) == null || l['disponible'] != true || entero(l['cantidad']) != 1)
+                    onPressed: guardando || cargando || evaluando || errorEvaluacion!=null || lineas.isEmpty || lineas.any((l) => !_confirmable(l))
                       ? null : () => guardar(confirmar: true),
                     icon: const Icon(Icons.check_circle_outline, size: 18),
                     label: const Text('Confirmar reemplazos y continuar')),
+                  if(esV3) OutlinedButton.icon(onPressed:guardando||cargando?null:continuarSinReemplazos,
+                    icon:const Icon(Icons.add_box_outlined),label:const Text('Continuar solo con expansión')),
                 ]),
               ] else if (paso == 3) ...[
                 const SizedBox(height: 10),

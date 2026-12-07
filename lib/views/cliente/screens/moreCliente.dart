@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/views/shared/mfa_settings.dart';
 import 'package:animate_do/animate_do.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/app/routes/routeNames.dart';
@@ -43,6 +44,7 @@ class _MoreclienteState extends State<Morecliente> {
 
                   const SizedBox(height: 30),
 
+                  const MfaSettingsCard(),
                   _ExtrasSection(),
                 ],
               ),

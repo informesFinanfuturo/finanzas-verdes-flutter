@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/views/shared/catalog_product_photo.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -6,6 +7,7 @@ import 'package:finanzas_verdes/controllers/ProveedorController.dart';
 import 'package:finanzas_verdes/main.dart';
 import 'package:finanzas_verdes/models/api/catalogoApi.dart';
 import 'package:finanzas_verdes/models/api/proveedorApi.dart';
+import 'package:finanzas_verdes/views/admin/widgets/detalleProductoAdmin.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -134,7 +136,7 @@ class _ProveedoresadminState extends State<Proveedoresadmin> with SingleTickerPr
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: Global.container,
+        backgroundColor: Global.modalBackground,
         title: Text(
           'Sincronizar fuentes externas',
           style: GoogleFonts.poppins(
@@ -1142,7 +1144,7 @@ class _ProveedoresadminState extends State<Proveedoresadmin> with SingleTickerPr
             ),
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: Global.container,
+              color: Global.modalBackground,
               borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(24),
               ),
@@ -1520,109 +1522,128 @@ class _ProveedoresadminState extends State<Proveedoresadmin> with SingleTickerPr
         crossAxisCount: columns,
         mainAxisSpacing: 12,
         crossAxisSpacing: 12,
-        mainAxisExtent: 220,
+        mainAxisExtent: 346,
       ),
     );
+  }
+
+  bool _productDetailOpen = false;
+
+  Future<void> _showProductDetail(Map<String, dynamic> product) async {
+    if (!mounted || _productDetailOpen) return;
+    _productDetailOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => DetalleProductoAdmin(
+          producto: Map<String, dynamic>.from(product),
+          fondo: Global.modalBackground,
+          acento: Global.primary,
+          cargarDetalle: getDetalleProductoAdminApi,
+          cargarImagen: getImagenProductoAdminApi,
+        ),
+      );
+    } finally {
+      _productDetailOpen = false;
+    }
   }
 
   Widget _productCard(Map<String, dynamic> product) {
     final available = product['disponible'] == true;
     final provider = product['nombre_proveedor']?.toString().trim();
-    final type = product['tipo_item']?.toString().trim();
+    final type = product['categoria_taxonomia']?.toString().trim() ?? 'Fuera del piloto';
+    final subtipo = product['subtipo_refrigeracion']?.toString();
+    final tipoMostrado = type == 'Neveras y refrigeración' ? '$type · ${subtipo ?? 'Clasificación pendiente'}' : type;
 
-    return Container(
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(
-        color: Global.container,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: Global.text.withOpacity(0.06)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 39,
-                height: 39,
-                decoration: BoxDecoration(
-                  color: Global.primary.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(11),
+    return InkWell(
+      borderRadius: BorderRadius.circular(15),
+      onTap: () => _showProductDetail(product),
+      child: Container(
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: Global.container,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: Global.text.withOpacity(0.06)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CatalogProductPhoto(idItem: product['id_item'], nombre: '${product['nombre'] ?? 'Producto'}', height: 140),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.inventory_2_outlined, color: Global.primary, size: 19),
+                const Spacer(),
+                _statusChip(
+                  available ? 'Disponible' : 'No disponible',
+                  available
+                      ? const Color(0xFF278568)
+                      : const Color(0xFFE88725),
                 ),
-                child: Icon(
-                  Icons.inventory_2_outlined,
-                  color: Global.primary,
-                  size: 21,
-                ),
-              ),
-              const Spacer(),
-              _statusChip(
-                available ? 'Disponible' : 'No disponible',
-                available
-                    ? const Color(0xFF278568)
-                    : const Color(0xFFE88725),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            product['nombre']?.toString() ?? 'Producto sin nombre',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.poppins(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: Global.text,
+              ],
             ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            provider?.isNotEmpty == true ? provider! : 'Proveedor no informado',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.poppins(
-              fontSize: 8.5,
-              color: Global.textSecondary,
+            const SizedBox(height: 10),
+            Text(
+              product['nombre']?.toString() ?? 'Producto sin nombre',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.poppins(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: Global.text,
+              ),
             ),
-          ),
-          const Spacer(),
-          Wrap(
-            spacing: 5,
-            runSpacing: 5,
-            children: [
-              if (type?.isNotEmpty == true)
-                _smallChip(type!, const Color(0xFF3976D3)),
-              if (product['url_origen'] != null)
-                _smallChip('Crawler', const Color(0xFF7455C6)),
-            ],
-          ),
-          const SizedBox(height: 9),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _money(product['precio_base']),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.poppins(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: Global.primary,
+            const SizedBox(height: 3),
+            Text(
+              provider?.isNotEmpty == true ? provider! : 'Proveedor no informado',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.poppins(
+                fontSize: 8.5,
+                color: Global.textSecondary,
+              ),
+            ),
+            const Spacer(),
+            Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              children: [
+                if (tipoMostrado.isNotEmpty)
+                  _smallChip(tipoMostrado, const Color(0xFF3976D3)),
+                if (product['url_origen'] != null)
+                  _smallChip('Crawler', const Color(0xFF7455C6)),
+              ],
+            ),
+            const SizedBox(height: 9),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _money(product['precio_base']),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.poppins(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Global.primary,
+                    ),
                   ),
                 ),
-              ),
-              Tooltip(
-                message:
-                'Última actualización: ${_date(product['updated_at'])}',
-                child: Icon(
-                  Icons.info_outline_rounded,
-                  size: 17,
-                  color: Global.textSecondary,
+                InkWell(
+                  onTap: () => _showProductDetail(product),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Tooltip(
+                    message: 'Ver detalle del producto',
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(Icons.visibility_outlined, size: 19, color: Global.primary),
+                    ),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2231,7 +2252,7 @@ class _ProveedoresadminState extends State<Proveedoresadmin> with SingleTickerPr
         width: mobile ? size.width : 1050,
         height: size.height * .86,
         decoration: BoxDecoration(
-          color: Global.container,
+          color: Global.modalBackground,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: Global.text.withOpacity(.08)),
         ),

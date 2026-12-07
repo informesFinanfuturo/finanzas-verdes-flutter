@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/views/shared/mfa_settings.dart';
 import 'package:animate_do/animate_do.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/app/routes/routeNames.dart';
@@ -45,7 +46,8 @@ class _MoreasesorState extends State<Moreasesor> {
 
                     const SizedBox(height: 30),
 
-                    _ExtrasSection(),
+                    const MfaSettingsCard(),
+                  _ExtrasSection(),
                     SafeArea(child: SizedBox())
                   ],
                 ),

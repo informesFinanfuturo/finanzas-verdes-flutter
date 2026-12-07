@@ -6,7 +6,7 @@ import 'package:finanzas_verdes/main.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 Future<Map<String, dynamic>>
 newUserApi({

@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/services/empresa_revision.dart';
 import 'dart:convert';
 
 import 'package:finanzas_verdes/app/config/Global.dart';
@@ -7,7 +8,7 @@ import 'package:finanzas_verdes/main.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
 Future<Map> createActivoApi({
@@ -124,9 +125,10 @@ Future<Map<String, dynamic>> getActivoApi({
   }
 }
 
-Future<void> updateActivoApi({
+Future<String> updateActivoApi({
   required int idActivo,
   required int updatedBy,
+  required String revisionRegistro,
 
   String? nombre,
   String? tipo,
@@ -163,22 +165,31 @@ Future<void> updateActivoApi({
 
         // ✅ SIEMPRE
         'updated_by': updatedBy,
+        'revision_registro': revisionRegistro,
       }),
     );
 
     if (response.statusCode == 200) {
       print("Activo actualizado correctamente");
-      return;
+      final data = jsonDecode(response.body);
+      final revision = parseEmpresaRevision(data['activo']?['revision_registro']);
+      if (revision == null) throw StateError('El activo se guardó, pero no se pudo confirmar su nueva versión. Vuelve a abrirlo.');
+      return revision;
     }
 
     if (response.statusCode == 401) {
       controller.logOut();
-      return;
+      throw StateError('Sesión expirada. No se confirmó el guardado.');
     }
 
     if (response.statusCode == 403) {
       final data = jsonDecode(response.body);
       throw Exception('Acceso denegado al editar el activo: ${data['error'] ?? 'No autorizado'}. Comprueba el permiso Editar activo.');
+    }
+
+    if (response.statusCode == 409) {
+      final conflict = jsonDecode(response.body);
+      throw Exception(conflict['error'] ?? 'El registro cambió. No se guardaron los cambios.');
     }
 
     if (response.statusCode == 400 || response.statusCode == 404) {
@@ -224,7 +235,7 @@ Future<void> uploadImagenActivoApi({
       ),
     );
 
-    final response = await request.send();
+    final response = await http.sendSession(request);
 
     if (response.statusCode == 201) {
       print("Imagen subida ✅");
@@ -293,6 +304,7 @@ Future<void> deleteImagenActivoApi({
 
 Future<void> analizarActivoApi({
   required int idActivo,
+  required String revisionRegistro,
 }) async {
   final uri = Uri.parse('${Global.baseUrl}activo/analizar/$idActivo');
   final token = GetStorage().read('token');
@@ -304,6 +316,7 @@ Future<void> analizarActivoApi({
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
       },
+      body: jsonEncode({'revision_registro': revisionRegistro}),
     );
     Map<String, dynamic> data = {};
     if (response.body.isNotEmpty) {
@@ -423,17 +436,18 @@ void hideLoadingDialog() {
 Future<Map<String, dynamic>> obtenerEstadoEstimacionesIA(int idActivo) async {
   final token = GetStorage().read('token');
   final r = await http.get(Uri.parse('${Global.baseUrl}activo/$idActivo/estimaciones'),
-    headers: {'Authorization':'Bearer $token'}).timeout(const Duration(seconds: 25));
+    headers: {'Authorization':'Bearer $token'}, timeout: const Duration(seconds: 25));
   final json = jsonDecode(r.body);
   if (r.statusCode != 200 || json is! Map) {
     throw Exception(json is Map ? json['error'] ?? 'No se pudo consultar el estado' : 'HTTP ${r.statusCode}');
   }
   return Map<String, dynamic>.from(json);
 }
-Future<Map<String, dynamic>> investigarReferenciasActivoIA(int idActivo) async {
+Future<Map<String, dynamic>> investigarReferenciasActivoIA(int idActivo, {required String revisionRegistro}) async {
   final token = GetStorage().read('token');
   final r = await http.post(Uri.parse('${Global.baseUrl}activo/$idActivo/estimaciones/investigar'),
-    headers: {'Authorization':'Bearer $token'}).timeout(const Duration(seconds: 150));
+    headers: {'Authorization':'Bearer $token','Content-Type':'application/json'},
+    body: jsonEncode({'revision_registro': revisionRegistro}), timeout: const Duration(seconds: 150));
   final json = jsonDecode(r.body);
   if (r.statusCode != 200 || json is! Map) {
     throw Exception(json is Map ? json['error'] ?? 'No se pudo buscar' : 'HTTP ${r.statusCode}');

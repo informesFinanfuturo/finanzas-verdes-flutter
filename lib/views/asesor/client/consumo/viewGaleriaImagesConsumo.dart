@@ -35,7 +35,7 @@ Future<bool> openGaleriaConsumo(
     StatefulBuilder(
       builder: (context, setModalState) {
         return Dialog(
-          backgroundColor: Colors.black.withOpacity(0.92),
+          backgroundColor: Colors.black,
           insetPadding: EdgeInsets.zero,
           child: Stack(
             children: [

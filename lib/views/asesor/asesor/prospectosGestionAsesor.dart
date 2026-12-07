@@ -41,11 +41,20 @@ class _ProspectosGestionAsesorState
   @override
   void initState() {
     super.initState();
+    cancelacionesVisitas.addListener(_alCancelarVisita);
     _cargar();
+  }
+
+  void _alCancelarVisita() {
+    if (!mounted) return;
+    // Conserva el filtro y la busqueda; vuelve a la primera pagina
+    // porque la cancelacion puede cambiar los resultados del filtro.
+    _cargar(pagina: 1);
   }
 
   @override
   void dispose() {
+    cancelacionesVisitas.removeListener(_alCancelarVisita);
     _solicitud++;
     _busqueda.dispose();
     super.dispose();
@@ -1077,21 +1086,6 @@ class _ProspectosGestionAsesorState
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (estado == 'nuevo')
-                  OutlinedButton.icon(
-                    onPressed: _procesando
-                        ? null
-                        : () => _cambiarEstado(
-                      p,
-                      'en_gestion',
-                    ),
-                    icon: const Icon(
-                      Icons.play_arrow_rounded,
-                      size: 18,
-                    ),
-                    label: const Text('Iniciar gestión'),
-                  ),
-
                 OutlinedButton.icon(
                   onPressed: _procesando
                       ? null
@@ -1118,7 +1112,7 @@ class _ProspectosGestionAsesorState
                 ),
               ],
             ),
-          if (estado == 'en_gestion' || estado == 'agendado')
+          if (disponible || estado == 'agendado')
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: FilledButton.icon(

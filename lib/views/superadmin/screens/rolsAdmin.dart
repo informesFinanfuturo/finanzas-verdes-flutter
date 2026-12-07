@@ -2181,7 +2181,7 @@ class _RolsadminState
     await Get.dialog<bool>(
       AlertDialog(
         backgroundColor:
-        Global.container,
+        Global.modalBackground,
         surfaceTintColor:
         Colors.transparent,
         title:
@@ -2255,7 +2255,7 @@ class _RolsadminState
             ) {
           return AlertDialog(
             backgroundColor:
-            Global.container,
+            Global.modalBackground,
             surfaceTintColor:
             Colors.transparent,
             title:
@@ -2437,7 +2437,7 @@ class _RolsadminState
             ) {
           return AlertDialog(
             backgroundColor:
-            Global.container,
+            Global.modalBackground,
             surfaceTintColor:
             Colors.transparent,
             title:
@@ -2645,7 +2645,7 @@ class _RolsadminState
             ) {
           return AlertDialog(
             backgroundColor:
-            Global.container,
+            Global.modalBackground,
             surfaceTintColor:
             Colors.transparent,
             title:

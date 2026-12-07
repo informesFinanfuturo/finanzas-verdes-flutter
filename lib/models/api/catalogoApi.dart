@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
@@ -7,7 +8,7 @@ import 'package:finanzas_verdes/main.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 Future<bool> createItemApi({
   required String tipoItem,
@@ -278,7 +279,7 @@ Future<void> uploadImagenItemApi({
       ),
     );
 
-    final response = await request.send();
+    final response = await http.sendSession(request);
 
     if (response.statusCode == 201) {
       return;
@@ -898,45 +899,97 @@ Future<List<Map<String, dynamic>>> getLogsSincronizacionCatalogoApi({
   proveedorController.cargandoLogsSincronizacion.value = true;
   proveedorController.errorLogsSincronizacion.value = '';
 
+  var mensaje = 'No fue posible consultar el registro técnico. Intenta nuevamente.';
+
   try {
     final uri = Uri.parse('${Global.baseUrl}catalogo/sync/$idSincronizacion/logs');
     final token = GetStorage().read('token');
 
     final response = await http.get(uri, headers: {
+      'Accept': 'application/json',
       'Content-Type': 'application/json',
       'Authorization': 'Bearer $token',
     });
 
-    final data = response.body.isNotEmpty
-        ? jsonDecode(response.body)
-        : <String, dynamic>{};
-
-    if (response.statusCode == 200) {
-      final logs = data['logs'] is List
-          ? List<Map<String, dynamic>>.from(
-        (data['logs'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)),
-      )
-          : <Map<String, dynamic>>[];
-
-      proveedorController.setLogsSincronizacion(logs);
-      return logs;
-    }
-
     if (response.statusCode == 401) {
+      mensaje = 'Sesión expirada';
       controller.logOut();
-      throw Exception('Sesión expirada');
+      throw Exception(mensaje);
+    }
+    if (response.statusCode == 403) {
+      mensaje = 'No tienes permiso para consultar el registro técnico.';
+      throw Exception(mensaje);
+    }
+    if (response.statusCode == 404) {
+      mensaje = 'El registro técnico de esta sincronización no está disponible.';
+      throw Exception(mensaje);
+    }
+    if (response.statusCode != 200) {
+      throw Exception(mensaje);
     }
 
-    throw Exception(
-      data is Map && data['error'] != null
-          ? data['error'].toString()
-          : 'No fue posible consultar el registro técnico',
-    );
-  } catch (error) {
-    proveedorController.errorLogsSincronizacion.value =
-        error.toString().replaceFirst('Exception: ', '');
-    rethrow;
+    final contentType = (response.headers['content-type'] ?? '')
+        .split(';').first.trim().toLowerCase();
+    mensaje = 'No se pudo leer el registro técnico. Intenta nuevamente.';
+    if (contentType != 'application/json' && !contentType.endsWith('+json')) {
+      throw Exception(mensaje);
+    }
+
+    final data = jsonDecode(response.body);
+    if (data is! Map<String, dynamic> || data['logs'] is! List) {
+      throw Exception(mensaje);
+    }
+    final rawLogs = data['logs'] as List;
+    if (rawLogs.any((entry) => entry is! Map<String, dynamic>)) {
+      throw Exception(mensaje);
+    }
+    final logs = rawLogs.cast<Map<String, dynamic>>().toList();
+    proveedorController.setLogsSincronizacion(logs);
+    return logs;
+  } catch (_) {
+    proveedorController.errorLogsSincronizacion.value = mensaje;
+    throw Exception(mensaje);
   } finally {
     proveedorController.cargandoLogsSincronizacion.value = false;
   }
+}
+
+// Consultas administrativas de solo lectura. No modifican el controlador global.
+Future<Map<String, dynamic>> getDetalleProductoAdminApi(int idItem) async {
+  final uri = Uri.parse('${Global.baseUrl}catalogo/admin/$idItem');
+  final token = GetStorage().read('token');
+  final response = await http.get(uri, headers: {
+    'Authorization': 'Bearer $token',
+    'Accept': 'application/json',
+  }, timeout: const Duration(seconds: 30));
+  if (response.statusCode == 401) {
+    throw Exception('No se autorizó la consulta del producto');
+  }
+  if (response.statusCode != 200) {
+    throw Exception('No fue posible consultar el producto');
+  }
+  final data = jsonDecode(response.body);
+  if (data is! Map || data['item'] is! Map) {
+    throw const FormatException('Respuesta de producto inválida');
+  }
+  final item = Map<String, dynamic>.from(data['item'] as Map);
+  if (int.tryParse('${item['id_item']}') != idItem) {
+    throw const FormatException('Producto no coincidente');
+  }
+  return item;
+}
+
+Future<Uint8List> getImagenProductoAdminApi(int idItem, int idArchivo) async {
+  final uri = Uri.parse('${Global.baseUrl}catalogo/admin/$idItem/imagenes/$idArchivo');
+  final token = GetStorage().read('token');
+  final response = await http.get(uri, headers: {
+    'Authorization': 'Bearer $token',
+    'Accept': 'image/*',
+  }, timeout: const Duration(seconds: 30));
+  if (response.statusCode != 200 ||
+      !(response.headers['content-type'] ?? '').toLowerCase().startsWith('image/') ||
+      response.bodyBytes.isEmpty) {
+    throw Exception('Imagen no disponible');
+  }
+  return response.bodyBytes;
 }

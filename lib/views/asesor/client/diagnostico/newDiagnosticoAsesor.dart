@@ -941,14 +941,13 @@ class _NewdiagnosticoasesorState
       fallback: 'Servicio',
     );
 
-    final consumo =
-    _displayValue(
-      factura["consumo"],
-    );
+    final c=factura['consumo'];
+    final pendiente=c is Map && c['factura_pendiente']==true;
+    final consumo = _displayValue(c is Map ? c['actual'] : c);
 
     final unidad =
     _displayValue(
-      factura["unidad_medida"],
+      factura["unidad_medida"] ?? factura["unidad"],
       fallback: '',
     );
 
@@ -956,7 +955,8 @@ class _NewdiagnosticoasesorState
     _formatPeriod(factura);
 
     final details = <String>[
-      if (consumo != 'No registrado')
+      if (pendiente) 'Valor mensual declarado: ${c['valor_mensual_declarado'] ?? 'No registrado'} COP'
+      else if (consumo != 'No registrado')
         'Consumo: $consumo${unidad.isEmpty ? '' : ' $unidad'}',
       if (periodo.isNotEmpty)
         'Periodo: $periodo',
@@ -970,7 +970,7 @@ class _NewdiagnosticoasesorState
       title:
       tipo,
       badge:
-      'Factura',
+      pendiente ? 'Factura pendiente' : 'Factura',
       description:
       details,
       onRemove: () {

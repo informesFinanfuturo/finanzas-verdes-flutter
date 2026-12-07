@@ -1,5 +1,6 @@
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/views/asesor/client/mipyme/horarioOperacionEmpresa.dart';
+import 'package:finanzas_verdes/views/asesor/client/mipyme/trayectoriaEmpresa.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -181,6 +182,23 @@ class _ClientInformationSectionState
                       ),
                     ),
 
+                    SizedBox(
+                      width: cardWidth,
+                      child: _InfoSectionCard(
+                        icon: Icons.history_rounded,
+                        iconColor: Global.primary,
+                        title: 'Trayectoria empresarial',
+                        children: [
+                          for (final campo in etiquetasTrayectoria.entries)
+                            _InfoRow(
+                              icon: Icons.date_range_outlined,
+                              label: campo.value,
+                              value: resumenTrayectoriaEmpresa(mipyme['trayectoria_empresarial'], campo.key),
+                              showDivider: campo.key != 'ubicacion',
+                            ),
+                        ],
+                      ),
+                    ),
                     SizedBox(
                       width: cardWidth,
                       child: _InfoSectionCard(

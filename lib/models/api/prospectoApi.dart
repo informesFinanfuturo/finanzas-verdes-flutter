@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/main.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 
 Map<String, dynamic> _decodeMap(http.Response response) {

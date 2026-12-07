@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/services/session_manager.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -483,11 +484,6 @@ class Generalcontoller extends GetxController {
   Future<void> redirectToAndSave(
       Map userData,
       ) async {
-    final box = GetStorage();
-
-    // Guardar la información del usuario.
-    await box.write("user", userData);
-
     // Actualizar el usuario en memoria.
     setUser(userData);
 
@@ -542,47 +538,67 @@ class Generalcontoller extends GetxController {
     Get.offAllNamed(destination);
   }
 
-  void logOut() {
-    // En debug permite saber que llamada solicito cerrar la sesion.
-    assert(() {
-      debugPrintStack(label: '[AUTH] Origen del cierre de sesion');
-      return true;
-    }());
+  void closeStaleSessionView() {
+    timer?.cancel();
     resetNavigation();
     setUser({});
-    final box = GetStorage();
-    box.remove("user");
-    box.remove("token");
     Get.offAllNamed(Routes.login);
   }
 
-  Future<bool> requestLogOut() async {
-    if (_navigationInProgress) {
+  void logOut() { unawaited(_logOutAndRevoke().then<void>((_) {})); }
+
+  Future<bool> _logOutAndRevoke() async {
+    try {
+      return await fvSession.authTransition(() async {
+        final box = GetStorage();
+        final stored = box.read('token');
+        final token = fvSession.token ?? (stored is String ? stored : null);
+        if (!fvSession.checkTab(token)) return false;
+        fvSession.end();
+        var confirmed = true;
+        if (token != null && token.isNotEmpty) confirmed = await fvSession.revokeOnServer(token);
+        // A replaced cookie must never cause a stale tab to erase the new login.
+        if (!fvSession.checkTab(token)) return false;
+        fvSession.publishTabToken(null);
+        await box.remove('user');
+        await box.remove('token');
+        await box.remove('must_change_password');
+        closeStaleSessionView();
+        if (!confirmed && Get.context != null) {
+          Get.snackbar('Cierre de sesión', 'La sesión se cerró en este dispositivo, pero el servidor no confirmó la revocación.', snackPosition: SnackPosition.BOTTOM);
+        }
+        return true;
+      });
+    } catch (e) {
+      if (!fvSession.active && GetStorage().read('token') is String) fvSession.holdBrowserSession();
+      if (Get.context != null) Get.snackbar('Cierre de sesión', e.toString(), snackPosition: SnackPosition.BOTTOM);
       return false;
     }
+  }
 
+  Future<bool> requestLogOut() async {
+    if (_navigationInProgress) return false;
     _navigationInProgress = true;
-
     try {
-      final canLeave = await _confirmLeavePage();
-
-      if (!canLeave) {
-        return false;
-      }
-    } finally {
-      _navigationInProgress = false;
-    }
-
-    logOut();
-
-    return true;
+      if (!await _confirmLeavePage()) return false;
+      return await _logOutAndRevoke();
+    } finally { _navigationInProgress = false; }
   }
 
   void initUser() {
     final box = GetStorage();
-    final userBox = box.read("user");
-    if (userBox == null) {
-      Get.offNamed(Routes.login);
+    final userBox = box.read('user');
+    final stored = box.read('token');
+    if (!fvSession.checkTab(stored is String ? stored : null)) return;
+    if (stored == null) {
+      closeStaleSessionView();
+    } else if (userBox is! Map) {
+      logOut();
+    } else if (box.read('must_change_password') == true) {
+      setUser(userBox);
+      Get.offAllNamed(Routes.changeRequiredPassword);
+    } else if (!fvSession.active) {
+      logOut();
     } else {
       setUser(userBox);
       redirectToAndSave(userBox);

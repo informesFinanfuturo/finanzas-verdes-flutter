@@ -44,9 +44,9 @@ class _DashboardclientasesorState extends State<Dashboardclientasesor> {
   final List<String> clientSections = [
     'Resumen',
     'Facturas',
+    'Evaluación ambiental',
     'Activos',
     'Diagnósticos',
-    'Evaluación ambiental',
     'Finanzas verdes',
     'Plan trabajo',
     'Visitas',
@@ -116,7 +116,7 @@ class _DashboardclientasesorState extends State<Dashboardclientasesor> {
     bool reiniciarAmbiental = false;
 
     if (
-    selectedClientPage == 4 &&
+    selectedClientPage == 2 &&
         controller.hasUnsavedChanges.value
     ) {
       final salir = await showDialog<bool>(
@@ -250,7 +250,7 @@ class _DashboardclientasesorState extends State<Dashboardclientasesor> {
             KpiCard(
               key: const ValueKey('facturas'),
               title: 'Facturas registradas',
-              value: '${clientController.Client["facturas"]?.length ?? 0}',
+              value: '${(clientController.Client["facturas"] as List? ?? []).where((f)=>f is Map && (f["consumo"] is! Map || f["consumo"]["factura_pendiente"]!=true)).length}',
               footer: '',
               icon: Icons.receipt_long_rounded,
               iconColor: const Color(0xFF2196F3),
@@ -279,7 +279,7 @@ class _DashboardclientasesorState extends State<Dashboardclientasesor> {
             ),
           ];
 
-          final modoAmbientalMovil = !isDesktop && selectedClientPage == 4;
+          final modoAmbientalMovil = !isDesktop && selectedClientPage == 2;
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -373,6 +373,15 @@ class _DashboardclientasesorState extends State<Dashboardclientasesor> {
                         controller.setPage(AsesorRoutes.editConsumo);
                       },
                     ),
+                    // PÁGINA 2: EVALUACIÓN AMBIENTAL
+                    VisitaAmbientalAsesor(
+                      key: ValueKey(
+                        'ambiental_'
+                            '${clientController.Client["mipyme"]?["id_mipyme"]}_'
+                            '$_ambientalRevision',
+                      ),
+                    ),
+
                     Viewactivosasesor(
                       activos: List<Map<String, dynamic>>.from(
                         clientController.Client["activos"] ?? [],
@@ -394,7 +403,7 @@ class _DashboardclientasesorState extends State<Dashboardclientasesor> {
                     ),
 
 
-                    // PÁGINA 3: DIAGNÓSTICOS
+                    // PÁGINA 4: DIAGNÓSTICOS
                     Viewdiagnosticosasesor(
                       diagnosticos:
                       List<Map<String, dynamic>>.from(
@@ -426,15 +435,6 @@ class _DashboardclientasesorState extends State<Dashboardclientasesor> {
                       },
                     ),
 
-                    // PÁGINA 4: EVALUACIÓN AMBIENTAL
-                    VisitaAmbientalAsesor(
-                      key: ValueKey(
-                        'ambiental_'
-                            '${clientController.Client["mipyme"]?["id_mipyme"]}_'
-                            '$_ambientalRevision',
-                      ),
-                    ),
-
                     // PÁGINA 5: FINANZAS VERDES
                     ListadoProcesosFve(
                       key: ValueKey(
@@ -448,7 +448,7 @@ class _DashboardclientasesorState extends State<Dashboardclientasesor> {
                           0,
 
                       irADiagnosticos: () {
-                        _changeClientPage(3);
+                        _changeClientPage(4);
                       },
                     ),
                     Viewplanestrabajosasesor(

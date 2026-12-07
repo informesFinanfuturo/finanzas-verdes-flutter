@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/views/shared/catalog_product_photo.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/asesorRoutes.dart';
 import 'package:finanzas_verdes/controllers/ClientController.dart';
@@ -105,7 +106,23 @@ class _ViewdiagnosticoasesorState
       }
     }
 
-    // Las recomendaciones IA se muestran como sugerencias, no quedan seleccionadas.
+    // A new diagnosis starts with the validated recommendation as a draft.
+    // An existing confirmed selection always wins, even if empty.
+    if (_coberturaV3 || (alternativasGuardadas is! List && activosGuardados is! List)) {
+      final sugeridas = metricas['alternativas_preseleccionadas'];
+      if (sugeridas is List) {
+        for (final item in sugeridas) {
+          if (item is! Map) continue;
+          final id = _toInt(item['id_activo']);
+          final producto = _toInt(item['id_item']);
+          if (id == null || producto == null ||
+              !activos.any((a) => a is Map && _toInt(a['id_activo']) == id)) continue;
+          if (!alternativasSeleccionadas.containsKey(id)) {
+            alternativasSeleccionadas[id] = Map<String, dynamic>.from(item);
+          }
+        }
+      }
+    }
 
     /*
    * 3. Si ya existía una propuesta
@@ -113,8 +130,7 @@ class _ViewdiagnosticoasesorState
    * confirmados.
    */
     if (
-    activosGuardados is List &&
-        activosGuardados.isNotEmpty
+    activosGuardados is List
     ) {
 
       for (
@@ -140,10 +156,14 @@ class _ViewdiagnosticoasesorState
     for (final activo in activos) {
       if (activo is! Map) continue;
       final id = _toInt(activo['id_activo']);
-      if (id != null) activosSeleccionados.add(id);
+      if (id != null && _puedeIncluir(id)) activosSeleccionados.add(id);
     }
 
   }
+
+  bool get _coberturaV3 => clientController.Diagnostico['metricas']?['version_cobertura_diagnostico'] != null;
+
+  bool _puedeIncluir(int id) => !_coberturaV3 || alternativasSeleccionadas[id]?['evaluacion_v3']?['estado'] == 'elegible';
 
   int? _toInt(dynamic value) {
     if (value is int) {
@@ -256,6 +276,7 @@ class _ViewdiagnosticoasesorState
       diagnostico,
     );
 
+    final idsIncluidos = activosSeleccionados.toSet();
     final metricasIncluidas =
     <Map<String, dynamic>>[];
 
@@ -267,8 +288,7 @@ class _ViewdiagnosticoasesorState
 
       if (
       idActivo == null ||
-          !activosSeleccionados
-              .contains(idActivo)
+          !idsIncluidos.contains(idActivo) || !_puedeIncluir(idActivo)
       ) {
         continue;
       }
@@ -461,10 +481,9 @@ class _ViewdiagnosticoasesorState
                             isMobile,
                           ),
                           const SizedBox(height: 18),
-                          _buildAnalysisSection(
-                            diagnostico,
-                            isMobile,
-                          ),
+                          if (_coberturaV3)
+                            Obx(() => _buildAnalysisSection(diagnostico, isMobile))
+                          else _buildAnalysisSection(diagnostico, isMobile),
                         ],
                       ),
                     ),
@@ -628,7 +647,7 @@ class _ViewdiagnosticoasesorState
       }
 
       await DiagnosticoPdfService.exportar(
-        diagnostico: Map<String, dynamic>.from(diagnostico),
+        diagnostico: {...Map<String, dynamic>.from(diagnostico), if (_coberturaV3) 'beneficios': {'resumen': _beneficioActualizado(), 'detalle': _beneficioActualizado()}},
         resumenSeleccion: Map<String, dynamic>.from(getMetricasSeleccionadas()),
         activos: datosActivos,
       );
@@ -668,8 +687,7 @@ class _ViewdiagnosticoasesorState
     debugPrint('[FVE-00] Clic: diagnostico=$idDiagnostico');
     setState(() => _startingFve = true);
     try {
-      final data = await iniciarProcesoFveApi(idDiagnostico: idDiagnostico)
-          .timeout(const Duration(seconds: 25));
+      final data = await iniciarProcesoFveApi(idDiagnostico: idDiagnostico);
       debugPrint('[FVE-00] API respondio: creado=${data['creado']}');
 
       final proceso = data['proceso'];
@@ -1081,7 +1099,7 @@ class _ViewdiagnosticoasesorState
                     ),
                     _metricCard(
                       width: cardWidth,
-                      title: "Energía reducida",
+                      title: "Energía reducida (mensual)",
                       value:
                       metricas["energia"] == null
                           ? "No disponible"
@@ -1091,7 +1109,7 @@ class _ViewdiagnosticoasesorState
                     ),
                     _metricCard(
                       width: cardWidth,
-                      title: "Agua reducida",
+                      title: "Agua reducida (mensual)",
                       value:
                       metricas["agua"] == null
                           ? "No disponible"
@@ -1101,7 +1119,7 @@ class _ViewdiagnosticoasesorState
                     ),
                     _metricCard(
                       width: cardWidth,
-                      title: "CO₂ evitado",
+                      title: "CO₂ evitado (mensual)",
                       value:
                       metricas["carbono"] == null
                           ? "No disponible"
@@ -1139,7 +1157,7 @@ class _ViewdiagnosticoasesorState
             for (final activo in activos) {
               final id = _toInt(activo["id_activo"]);
 
-              if (id != null) {
+              if (id != null && _puedeIncluir(id)) {
                 activosSeleccionados.add(id);
               }
             }
@@ -1156,7 +1174,7 @@ class _ViewdiagnosticoasesorState
             ),
           ),
           icon: const Icon(Icons.done_all_rounded, size: 18),
-          label: const Text("Seleccionar todos"),
+          label: Text(_coberturaV3 ? "Seleccionar elegibles" : "Seleccionar todos"),
         ),
         OutlinedButton.icon(
           onPressed: activosSeleccionados.clear,
@@ -1186,17 +1204,16 @@ class _ViewdiagnosticoasesorState
     if (_guardandoSeleccionFve) return;
     final idDiag = _toInt(clientController.Diagnostico['id_diagnostico']);
     if (idDiag == null) return;
-    final ids = activosSeleccionados.toList();
+    final ids = activosSeleccionados.where(_puedeIncluir).toList();
     if (ids.isEmpty) {
       Get.snackbar('Seleccion vacia', 'Selecciona por lo menos un activo.', snackPosition: SnackPosition.BOTTOM);
       return;
     }
-    // Las recomendaciones IA no equivalen a una eleccion del asesor.
-    final pendientes = ids.where((id) => _toInt(alternativasSeleccionadas[id]?['id_item']) == null ||
-        alternativasSeleccionadas[id]?['fuente'] != 'usuario').toList();
+    // Saving the entire selection explicitly confirms the current draft.
+    final pendientes = ids.where((id) => _toInt(alternativasSeleccionadas[id]?['id_item']) == null).toList();
     if (pendientes.isNotEmpty) {
       Get.snackbar('Productos sin confirmar',
-        'Abre Ver alternativas y elige un producto para cada activo incluido. Si no lo vas a reemplazar, desmarcalo.',
+        'Selecciona un producto para cada activo incluido o desmarca los que no vas a reemplazar.',
         snackPosition: SnackPosition.BOTTOM, duration: const Duration(seconds: 6));
       return;
     }
@@ -1222,9 +1239,24 @@ class _ViewdiagnosticoasesorState
       if (!mounted) return;
       if (respuesta['diagnostico'] is Map) {
         clientController.setDiagnostico(Map<String, dynamic>.from(respuesta['diagnostico']));
+        final guardadas = respuesta['diagnostico']['metricas']?['alternativas_seleccionadas'];
+        for (final id in ids) {
+          final actual = alternativasSeleccionadas[id];
+          if (actual != null) alternativasSeleccionadas[id] = {...actual, 'fuente': 'usuario'};
+        }
+        if (guardadas is List) {
+          for (final item in guardadas) {
+            if (item is! Map) continue;
+            final id = _toInt(item['id_activo']);
+            if (id != null) alternativasSeleccionadas[id] = {
+              ...?alternativasSeleccionadas[id], ...Map<String, dynamic>.from(item),
+            };
+          }
+        }
       }
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Seleccion guardada. Ya puedes volver a FVE y actualizar la negociacion.'),
+      final revision=respuesta['diagnostico']?['metricas']?['control_ra05']?['requiere_revision']==true;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(revision?'Selección guardada. Ahorro estimado pendiente de validación técnica. La propuesta puede continuar.':'Selección guardada. Ya puedes volver a FVE y actualizar la negociación.'),
       ));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1233,6 +1265,13 @@ class _ViewdiagnosticoasesorState
     } finally {
       if (mounted) setState(() => _guardandoSeleccionFve = false);
     }
+  }
+
+  String _textoRA05(dynamic d) {
+    if(d is! Map || d['estado']=='pendiente_dato')return 'Pendiente de datos de consumo';
+    final p=_toNullableDouble(d['porcentaje']);
+    if(p==null)return 'No aplica';
+    return '${p.toStringAsFixed(2)}% · ${d['estado']=='requiere_revision'?'Requiere revisión':'Dentro del límite'}';
   }
 
   Widget _buildAssetsSection(Map diagnostico, bool isMobile) {
@@ -1255,9 +1294,9 @@ class _ViewdiagnosticoasesorState
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
           child: Text(
-            'Los activos detectados se incluyen inicialmente en la simulación. ' 
-            'La selección y el producto deben confirmarse antes de guardar para FVE. ' 
-            'Confianza baja no equivale a elegibilidad verde.',
+            _coberturaV3
+                ? 'Se consideran todos los activos del inventario que pueden evaluarse. Solo las tecnologías elegibles se incluyen en la propuesta. Puedes revisar o cambiar los productos.'
+                : 'Los activos detectados se incluyen inicialmente en la simulación. La selección y el producto deben confirmarse antes de guardar para FVE. Confianza baja no equivale a elegibilidad verde.',
             style: GoogleFonts.poppins(fontSize: 11, color: Global.textSecondary),
           ),
         ),
@@ -1267,6 +1306,19 @@ class _ViewdiagnosticoasesorState
               decoration:BoxDecoration(color:Colors.orange.withOpacity(.10),borderRadius:BorderRadius.circular(10)),
               child:Text('AVISO: Este diagnostico incluye escenarios aproximados de IA basados en referencias externas. No son consumos medidos ni beneficios certificados.',
                 style:TextStyle(color:Global.text,fontWeight:FontWeight.w600,fontSize:12)))),
+        if (diagnostico['metricas']?['control_ra05'] is Map)
+          _surfaceCard(child: Padding(padding:const EdgeInsets.all(12), child: Column(
+            crossAxisAlignment:CrossAxisAlignment.start,children:[
+              const Text('Control de ahorro agregado',style:TextStyle(fontWeight:FontWeight.w600)),
+              for(final r in ['energia','agua'])
+                if(diagnostico['metricas']['control_ra05'][r]?['estado']!='no_aplica')
+                  Text('${r=='energia'?'Energía':'Agua'}: ${_textoRA05(diagnostico['metricas']['control_ra05'][r])}',style:TextStyle(color:Global.text)),
+              if(diagnostico['metricas']['control_ra05']['requiere_revision']==true)
+                const Text('Ahorro estimado pendiente de validación técnica para el recurso señalado. La propuesta comercial puede continuar.',style:TextStyle(color:Colors.orange,fontWeight:FontWeight.w600)),
+              for(final r in ['energia','agua'])
+                if(diagnostico['metricas']?['referencias_facturas_v3']?['tarifas']?[r] is Map)
+                  Text('${r=='energia'?'Energía':'Agua'}: tarifa ${diagnostico['metricas']['referencias_facturas_v3']['tarifas'][r]['valor']} COP / ${r=='energia'?'kWh':'m³'}, referencia ${diagnostico['metricas']['referencias_facturas_v3']['tarifas'][r]['mes_referencia']}',style:TextStyle(color:Global.textSecondary,fontSize:11)),
+            ]))),
         // FVE_GUARDAR_BOTON
         Align(
           alignment: Alignment.centerRight,
@@ -1338,6 +1390,12 @@ class _ViewdiagnosticoasesorState
     ];
 
     if (alternativa == null) {
+      if (clientController.Diagnostico['metricas']?['version_motor_diagnostico'] == 'HORECA-V3-2026-11-19') {
+        return {...originales,
+          for (final campo in ['ahorro_economico_mensual','reduccion_energia','reduccion_agua','reduccion_carbono',
+            'consumo_energia_actual_mes','consumo_energia_proyectado_mes','consumo_agua_actual_mes','consumo_agua_proyectado_mes',
+            'roi_5_anios','payback','inversion_total_requerida','costo_actual_mes','costo_proyectado_mes']) campo: null};
+      }
       return originales;
     }
 
@@ -1429,7 +1487,7 @@ class _ViewdiagnosticoasesorState
       final consumoReferencia = referencia is Map
           ? _toNullableDouble(referencia['valor']) : null;
       final metricas = _getMetricasVisualesActivo(activo,);
-      final selected = idActivo != null && activosSeleccionados.contains(idActivo);
+      final selected = idActivo != null && activosSeleccionados.contains(idActivo) && _puedeIncluir(idActivo);
 
       return Semantics(
         selected: selected,
@@ -1437,7 +1495,7 @@ class _ViewdiagnosticoasesorState
         label:
         "${activo["nombre_activo"] ?? "Activo"}. ${selected ? "Incluido" : "No incluido"}",
         child: InkWell(
-          onTap: idActivo == null
+          onTap: idActivo == null || !_puedeIncluir(idActivo)
               ? null
               : () => _toggleAsset(idActivo),
           borderRadius: BorderRadius.circular(18),
@@ -1593,12 +1651,13 @@ class _ViewdiagnosticoasesorState
                     metricas["inversion_total_requerida"],
                   ),
                 ),
-                _miniMetric(
-                  'Consumo proyectado citado por diagnóstico IA (sin verificar)',
-                  _formatMeasurement(
-                    metricas['consumo_energia_proyectado_mes'], 'kWh/mes',
+                if (!_coberturaV3 || metricas['consumo_energia_proyectado_mes'] != null)
+                  _miniMetric(
+                    alternativasSeleccionadas[idActivo]?['evaluacion_v3'] is Map ? 'Consumo de energía proyectado' : 'Consumo proyectado citado por diagnóstico IA (sin verificar)',
+                    _formatMeasurement(metricas['consumo_energia_proyectado_mes'], 'kWh/mes'),
                   ),
-                ),
+                if (_coberturaV3 && metricas['consumo_agua_proyectado_mes'] != null)
+                  _miniMetric('Consumo de agua proyectado', _formatMeasurement(metricas['consumo_agua_proyectado_mes'], 'm³/mes')),
                 if (consumoReferencia != null)
                   _miniMetric(
                     'Consumo de referencia citado por IA (sin verificar)',
@@ -1661,29 +1720,32 @@ class _ViewdiagnosticoasesorState
                         0,
                   ),
                 ),
+                if (_coberturaV3 ? metricas["reduccion_energia"] != null && _toNullableDouble(metricas["reduccion_energia"]) != 0 : _toNullableDouble(metricas["reduccion_energia"]) != 0)
                 _miniMetric(
-                  "Energía reducida",
+                  "Energía reducida (mensual)",
                   _formatMeasurement(
                     metricas["reduccion_energia"],
-                    "kWh",
+                    "kWh/mes",
                   ),
                 ),
+                if (_coberturaV3 ? metricas["reduccion_agua"] != null && _toNullableDouble(metricas["reduccion_agua"]) != 0 : _toNullableDouble(metricas["reduccion_agua"]) != 0)
                 _miniMetric(
-                  "Agua reducida",
+                  "Agua reducida (mensual)",
                   _formatMeasurement(
                     metricas["reduccion_agua"],
-                    "m³",
+                    "m³/mes",
                   ),
                 ),
+                if (_coberturaV3 ? metricas["reduccion_carbono"] != null && _toNullableDouble(metricas["reduccion_carbono"]) != 0 : _toNullableDouble(metricas["reduccion_carbono"]) != 0)
                 _miniMetric(
-                  "CO₂ evitado",
+                  "CO₂ evitado (mensual)",
                   _formatMeasurement(
                     metricas["reduccion_carbono"],
-                    "kg",
+                    "kg/mes",
                   ),
                 ),
                 const SizedBox(height: 13),
-                _confidenceBlock(activo["confianza"],),
+                if (!_coberturaV3 || activo["confianza"] != null) _confidenceBlock(activo["confianza"],),
                 const SizedBox(height: 12),
                 _buildAlternativeSelection(activo,),
               ],
@@ -1720,7 +1782,7 @@ class _ViewdiagnosticoasesorState
               ),
               const SizedBox(width: 6),
               Text(
-                "Confianza del análisis",
+                _coberturaV3 ? "Confianza del análisis IA" : "Confianza del análisis",
                 style: GoogleFonts.poppins(
                   fontSize: 10,
                   fontWeight: FontWeight.w500,
@@ -1775,7 +1837,17 @@ class _ViewdiagnosticoasesorState
     ];
 
     if (alternativa == null) {
-      return SizedBox(
+      final aviso = switch (activo['estado_cobertura']) {
+        'sin_alternativas' => 'No hay productos compatibles en el catálogo.',
+        'fuera_alcance' => 'Activo fuera del alcance de financiación verde.',
+        'seleccionar_alternativa_elegible' => 'Hay varias alternativas elegibles. Selecciona una.',
+        'pendiente_dato' => 'Hay alternativas que requieren información adicional.',
+        'sin_alternativas_elegibles' => 'Ninguna alternativa evaluada cumple los criterios.',
+        _ => '',
+      };
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (_coberturaV3 && aviso.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(aviso, style: TextStyle(color: Global.textSecondary, fontSize: 11))),
+        SizedBox(
         width: double.infinity,
         child: OutlinedButton.icon(
           onPressed: () {
@@ -1819,7 +1891,7 @@ class _ViewdiagnosticoasesorState
             "Comparar productos",
           ),
         ),
-      );
+      )]);
     }
 
     final proveedor =
@@ -1889,8 +1961,8 @@ class _ViewdiagnosticoasesorState
               Expanded(
                 child: Text(
                   recomendadaPorIA
-                      ? "Recomendación de la IA"
-                      : "Alternativa elegida por el usuario",
+                      ? "Tecnología recomendada"
+                      : "Tecnología seleccionada",
                   style:
                   GoogleFonts.poppins(
                     fontSize: 10.5,
@@ -1906,6 +1978,8 @@ class _ViewdiagnosticoasesorState
 
           const SizedBox(height: 8),
 
+          CatalogProductPhoto(idItem: alternativa['id_item'], nombre: nombreProducto, height: 120),
+          const SizedBox(height: 8),
           Text(
             nombreProducto,
             maxLines: 2,
@@ -1959,8 +2033,15 @@ class _ViewdiagnosticoasesorState
             ),
           ],
 
+          if (_coberturaV3 && alternativa['evaluacion_v3']?['estado'] != 'elegible')
+            Text('No incluida en la propuesta de financiación verde.', style: TextStyle(color: Global.textSecondary, fontSize: 10)),
+          if (alternativa['evaluacion_v3'] is Map) ...[
+            const SizedBox(height: 8),
+            _resultadoVerde(alternativa['evaluacion_v3'] as Map),
+          ],
           const SizedBox(height: 7),
-
+          if (_coberturaV3 && alternativa['metricas']?['inversion_total_requerida'] != null)
+            Text('Inversión total: ${formatCurrency(alternativa['metricas']['inversion_total_requerida'])}', style: TextStyle(color: Global.text, fontWeight: FontWeight.w600, fontSize: 11)),
           Row(
             children: [
               Expanded(
@@ -1969,7 +2050,7 @@ class _ViewdiagnosticoasesorState
                     alternativa[
                     "precio_base"
                     ],
-                  ),
+                  ) + " / unidad · Cantidad: ${_toInt(alternativa['cantidad_activo']) ?? 1}",
                   style:
                   GoogleFonts.poppins(
                     fontSize: 12,
@@ -2014,9 +2095,7 @@ class _ViewdiagnosticoasesorState
                 ),
 
                 label: Text(
-                  recomendadaPorIA
-                      ? "Ver alternativas"
-                      : "Cambiar",
+                  "Cambiar",
                 ),
               ),
             ],
@@ -2026,10 +2105,47 @@ class _ViewdiagnosticoasesorState
     );
   }
 
+  Widget _resultadoVerde(Map evaluacion) {
+    final estado = evaluacion['estado']?.toString() ?? '';
+    final etiqueta = switch (estado) {
+      'elegible' => 'Cumple criterios de financiación verde',
+      'no_alcanza_umbral' => 'No alcanza el ahorro mínimo',
+      'no_elegible' => 'No cumple el criterio técnico',
+      'fuera_alcance' => 'Fuera del catálogo verde',
+      _ => 'Pendiente de información',
+    };
+    final color = estado == 'elegible' ? Colors.green :
+        estado == 'pendiente_dato' ? Colors.orange : Colors.red;
+    final central = _toNullableDouble(evaluacion['ahorro_porcentual_central']);
+    final minimo = _toNullableDouble(evaluacion['ahorro_porcentual_minimo']);
+    final ahorro = _toNullableDouble(evaluacion['ahorro_anual_estimado']);
+    final pendientes = evaluacion['pendientes'];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(etiqueta, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 11)),
+      if (central != null) Text('Ahorro estimado: ${central.toStringAsFixed(1)} %', style: TextStyle(color: Global.text, fontSize: 11)),
+      if (minimo != null && minimo != central) Text('Ahorro mínimo estimado: ${minimo.toStringAsFixed(1)} %', style: TextStyle(color: Global.text, fontSize: 11)),
+      if (ahorro != null) Text('${ahorro.toStringAsFixed(2)} ${evaluacion['unidad'] == 'm3/anio' ? 'm³/año' : 'kWh/año'}', style: TextStyle(color: Global.text, fontSize: 11)),
+      if (estado == 'pendiente_dato' && pendientes is List && pendientes.isNotEmpty)
+        Text(pendientes.map((v) => v.toString()).join(' · '), style: TextStyle(color: Global.textSecondary, fontSize: 10)),
+    ]);
+  }
+
+  String _beneficioActualizado() {
+    final m = getMetricasSeleccionadas();
+    final cantidad = m['cantidad'] ?? 0;
+    final partes = <String>['$cantidad tecnologías elegibles incluidas en la propuesta.'];
+    if (m['ahorro'] != null) partes.add('Ahorro mensual: ${formatCurrency(m['ahorro'])}.');
+    if (m['energia'] != null && _toDouble(m['energia']) > 0) partes.add('Energía ahorrada: ${_formatMeasurement(m['energia'], 'kWh/mes')}.');
+    if (m['agua'] != null && _toDouble(m['agua']) > 0) partes.add('Agua ahorrada: ${_formatMeasurement(m['agua'], 'm³/mes')}.');
+    if (m['carbono'] != null && _toDouble(m['carbono']) > 0) partes.add('CO₂ evitado: ${_formatMeasurement(m['carbono'], 'kg CO₂e/mes')}.');
+    partes.add('Los resultados son estimaciones, no ahorros medidos.');
+    return partes.join('\n');
+  }
+
   Widget _buildAnalysisSection(Map diagnostico, bool isMobile) {
     final problem = diagnostico["problema"]?["detalle"]?.toString();
     final benefit =
-    diagnostico["beneficios"]?["detalle"]?.toString();
+    _coberturaV3 ? _beneficioActualizado() : diagnostico["beneficios"]?["detalle"]?.toString();
 
     if (isMobile) {
       return Column(
@@ -2337,7 +2453,7 @@ class _ViewdiagnosticoasesorState
       if (
       idActivo == null ||
           !activosSeleccionados
-              .contains(idActivo)
+              .contains(idActivo) || !_puedeIncluir(idActivo)
       ) {
         continue;
       }
@@ -2372,7 +2488,7 @@ class _ViewdiagnosticoasesorState
 
         return AlertDialog(
           backgroundColor:
-          Global.container,
+          Global.modalBackground,
 
           shape:
           RoundedRectangleBorder(
@@ -2696,15 +2812,17 @@ class _ViewdiagnosticoasesorState
    * automáticamente el activo dentro de
    * la propuesta.
    */
-    activosSeleccionados.add(
-      idResuelto,
-    );
+    if (_puedeIncluir(idResuelto)) {
+      activosSeleccionados.add(idResuelto);
+    } else {
+      activosSeleccionados.remove(idResuelto);
+    }
   }
 
   void _toggleAsset(int idActivo) {
     if (activosSeleccionados.contains(idActivo)) {
       activosSeleccionados.remove(idActivo);
-    } else {
+    } else if (_puedeIncluir(idActivo)) {
       activosSeleccionados.add(idActivo);
     }
   }

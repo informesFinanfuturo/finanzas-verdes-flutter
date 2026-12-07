@@ -7,7 +7,7 @@ import 'package:finanzas_verdes/controllers/UserController.dart';
 import 'package:finanzas_verdes/main.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 Future<void> getRolsApi({
   required RolController
@@ -136,16 +136,7 @@ Future<Map> getRolApi({
         'Content-Type':
         'application/json',
       },
-    )
-        .timeout(
-      const Duration(
-        seconds: 30,
-      ),
-      onTimeout: () {
-        throw TimeoutException(
-          'El servidor tardó demasiado en consultar los roles',
-        );
-      },
+      timeout: const Duration(seconds: 30),
     );
 
     if (response.statusCode == 200) {

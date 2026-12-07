@@ -1468,7 +1468,7 @@ class _ConsumosclienteState
                 24,
               ),
               decoration: BoxDecoration(
-                color: Global.container,
+                color: Global.modalBackground,
                 borderRadius:
                 const BorderRadius.vertical(
                   top: Radius.circular(24),

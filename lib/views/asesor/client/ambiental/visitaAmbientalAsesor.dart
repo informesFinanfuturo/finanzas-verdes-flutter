@@ -44,8 +44,20 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
   };
 
   // Numeracion consecutiva en la interfaz; los IDs originales se conservan en BD.
-  static int numeroVisibleBloque(int bloque) =>
-      bloque >= 3 && bloque <= 6 ? bloque - 1 : bloque;
+  bool get esV3 => formulario?['codigo'] == 'HORECA-V3';
+  static const nombresBloquesV3 = <int, String>{
+    1: 'Agua y energía', 2: 'Inventario de activos',
+    3: 'Residuos y equipos retirados', 4: 'Conocimiento de su gasto',
+    5: 'Soportes de entrega de residuos', 6: 'Contexto (opcional)',
+  };
+  Map<int, String> get nombresActuales => esV3 ? nombresBloquesV3 : nombresBloques;
+  int numeroVisibleBloque(int bloque) =>
+      !esV3 && bloque >= 3 && bloque <= 6 ? bloque - 1 : bloque;
+  String numeroPregunta(Map<String, dynamic> p) => '${p['criterio'] ?? p['numero']}';
+  static String etiquetaVersion(dynamic codigo) => codigo == 'HORECA-V3' ? 'V3' : '${codigo ?? 'Anterior'}';
+  static String notaTexto(num? nota) => nota == null ? 'No aplica' : '${nota.toStringAsFixed(nota == nota.roundToDouble() ? 0 : 1)} / 5';
+  static Color colorNota(num n) => n < 2 ? Colors.red.shade700 : n < 3.5 ? Colors.amber.shade800 : Colors.green.shade700;
+
 
   static const descripcionesPuntaje = <String>[
     'Sin información / no aplica',
@@ -73,7 +85,8 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
   Map<String, dynamic>? perfilGuardado;
   String? errorPerfil;
   final Map<String, dynamic> respuestas = {};
-  final Map<String, int> puntajes = {};
+  final Map<String, num?> puntajes = {};
+  final Map<int, List<Map<String, dynamic>>> referenciasHistoricas = {};
   List<Map<String, dynamic>> historial = [];
   List<Map<String, dynamic>> activos = [];
 
@@ -126,12 +139,28 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
         return respuestaCompleta(p);
       }).length;
 
-  double? get ad07 => [1, 3, 4, 5].every(
-        (b) => puntajes.containsKey('$b'),
-      )
-          ? [1, 3, 4, 5].fold<int>(0, (n, b) => n + puntajes['$b']!) /
-              4
-          : null;
+  Map<String, num?> get calificaciones {
+    if (!esV3 || finalizada) return puntajes;
+    final resultado = <String, num?>{};
+    for (final b in [1, 3, 4, 5]) {
+      final ps = preguntas.where((p) => p['bloque'] == b).toList();
+      final vs = ps.map((p) => valorDe('${p['numero']}')).toList();
+      if (ps.length != 5 || vs.any((v) => !['Sí', 'No', 'No aplica'].contains(v))) continue;
+      final aplicables = vs.where((v) => v != 'No aplica').length;
+      final positivos = vs.where((v) => v == 'Sí').length;
+      resultado['$b'] = aplicables == 0 ? null : (50 * positivos / aplicables).round() / 10;
+    }
+    return resultado;
+  }
+
+  double? get ad07 {
+    if (finalizada && evaluacion != null) return double.tryParse('${evaluacion!['indice_ad07'] ?? ''}');
+    final notas = calificaciones;
+    if (![1, 3, 4, 5].every((b) => notas.containsKey('$b'))) return null;
+    final valores = notas.values.whereType<num>().toList();
+    if (valores.isEmpty) return null;
+    return (valores.fold<num>(0, (a, b) => a + b) / valores.length * 100).round() / 100;
+  }
 
   @override
   void initState() {
@@ -243,6 +272,37 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
     if (indice >= 0) irAPaso(indice);
   }
 
+  Future<void> cargarReferenciasHistoricas() async {
+    if (!esV3 || historial.isEmpty) return;
+    final anteriores = historial.where((e) => e['estado'] == 'finalizada' && e['version_formulario'] != 'HORECA-V3').toList();
+    final ultima = elegirUltimaEvaluacion(anteriores);
+    if (ultima == null) return;
+    try {
+      final id = int.tryParse('${ultima['id_evaluacion']}');
+      if (id == null) return;
+      final detalle = await AmbientalApi.obtener(id);
+      final anterior = Map<String, dynamic>.from(detalle['evaluacion'] as Map);
+      final f = await AmbientalApi.formulario(codigo: '${anterior['version_formulario']}');
+      final ps = (f['formulario']['preguntas'] as List<dynamic>);
+      if (ps.length != 16 || !mounted || !esV3 || finalizada) return;
+      final rs = Map<String, dynamic>.from(anterior['respuestas'] ?? {});
+      // Criterios relacionados, no equivalencias de puntuación ni respuestas nuevas.
+      const mapa = <int, List<int>>{1:[1,4], 2:[5], 3:[2], 6:[7], 8:[8], 16:[8], 21:[14], 22:[15], 23:[16]};
+      final salida = <int, List<Map<String,dynamic>>>{};
+      for (final entry in mapa.entries) {
+        for (final p in ps) {
+          final n = int.tryParse('${p['numero']}');
+          if (!entry.value.contains(n)) continue;
+          final raw = rs['$n'];
+          final valor = raw is Map ? raw['valor'] : raw;
+          if (valor == null || (valor is List && valor.isEmpty) || '$valor'.trim().isEmpty) continue;
+          salida.putIfAbsent(entry.key, () => []).add({'texto': p['texto'], 'respuesta': valor is List ? valor.join(', ') : '$valor'});
+        }
+      }
+      if (mounted && esV3 && !finalizada) setState(() { referenciasHistoricas.clear(); referenciasHistoricas.addAll(salida); });
+    } catch (_) { /* El historial se conserva y sigue disponible desde su pestaña. */ }
+  }
+
   Future<void> cargar() async {
     final empresa = idMipyme;
     if (empresa == null) {
@@ -276,6 +336,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
             .toList();
         cargando = false;
       });
+      await cargarReferenciasHistoricas();
     } catch (e) {
       if (mounted) setState(() => cargando = false);
       avisar(e);
@@ -316,6 +377,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
       prepararControladores(form);
       setState(() {
         formulario = form;
+        referenciasHistoricas.clear();
         evaluacion = null;
         idEvaluacion = null;
         pasoActual = 0;
@@ -335,6 +397,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
         cambios = false;
         controller.hasUnsavedChanges.value = false;
       });
+      await cargarReferenciasHistoricas();
     } catch (e) {
       avisar(e);
     }
@@ -356,6 +419,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
       prepararControladores(form);
       setState(() {
         formulario = form;
+        referenciasHistoricas.clear();
         evaluacion = e;
         idEvaluacion = id;
         finalizada = e['estado'] == 'finalizada';
@@ -383,7 +447,8 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
         puntajes.clear();
         final guardados = Map<String, dynamic>.from(e['puntajes'] ?? {});
         for (final k in ['1', '3', '4', '5']) {
-          if (guardados[k] is num) puntajes[k] = (guardados[k] as num).toInt();
+          if (guardados[k] is num) puntajes[k] = guardados[k] as num;
+          else if (esV3 && guardados.containsKey(k) && guardados[k] == null) puntajes[k] = null;
         }
         final notasGuardadas = Map<String, dynamic>.from(
           e['justificaciones_bloques'] is Map
@@ -398,6 +463,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
         controller.hasUnsavedChanges.value = false;
         cargando = false;
       });
+      await cargarReferenciasHistoricas();
     } catch (e) {
       if (mounted) setState(() => cargando = false);
       avisar(e);
@@ -454,7 +520,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
           return i;
         }
       }
-      if (paso.tipo == 'puntaje' && !puntajes.containsKey('${paso.bloque}')) {
+      if (!esV3 && paso.tipo == 'puntaje' && !puntajes.containsKey('${paso.bloque}')) {
         return i;
       }
     }
@@ -502,7 +568,8 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
         idMipyme: idMipyme!,
         idEvaluacion: idEvaluacion,
         respuestas: respuestasParaGuardar(),
-        puntajes: Map<String, int>.from(puntajes),
+        puntajes: Map<String, num?>.from(calificaciones),
+        versionFormulario: '${formulario!['codigo']}',
         justificaciones: justificacionesParaGuardar(),
         observacion: comentarioGeneral.text.trim(),
         finalizar: finalizar,
@@ -512,6 +579,14 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
         evaluacion = Map<String, dynamic>.from(r['evaluacion'] as Map);
         idEvaluacion = int.tryParse('${evaluacion!['id_evaluacion']}');
         finalizada = evaluacion!['estado'] == 'finalizada';
+        if (esV3) {
+          puntajes.clear();
+          final guardados = Map<String, dynamic>.from(evaluacion!['puntajes'] ?? {});
+          for (final k in ['1', '3', '4', '5']) {
+            if (guardados[k] is num) puntajes[k] = guardados[k] as num;
+            else if (guardados.containsKey(k) && guardados[k] == null) puntajes[k] = null;
+          }
+        }
         // El perfil solo muestra resultados efectivamente guardados.
         // Un nuevo borrador no sustituye un cierre anterior.
         if (finalizada ||
@@ -678,7 +753,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'PREGUNTA $numero DE ${preguntas.length}  ·  ${p['opcional'] == true ? 'OPCIONAL' : informativa ? 'VERIFICACIÓN' : 'OBLIGATORIA'}',
+          '${esV3 ? 'CRITERIO ${numeroPregunta(p)}' : 'PREGUNTA $numero DE ${preguntas.length}'}  ·  ${p['opcional'] == true ? 'OPCIONAL' : informativa ? 'VERIFICACIÓN' : 'OBLIGATORIA'}',
           style: TextStyle(color: Global.primary, fontWeight: FontWeight.w700, fontSize: 12),
         ),
         const SizedBox(height: 12),
@@ -695,6 +770,15 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
                   : 'Selecciona una opción.',
           style: TextStyle(color: Global.textSecondary),
         ),
+        if (esV3 && referenciasHistoricas.containsKey(int.tryParse(numero)))
+          ExpansionTile(
+            title: const Text('Referencia de evaluación anterior'),
+            children: [
+              for (final ref in referenciasHistoricas[int.parse(numero)]!)
+                ListTile(title: Text('${ref['texto']}'), subtitle: Text('${ref['respuesta']}')),
+              const ListTile(subtitle: Text('Confirma la situación actual antes de responder.')),
+            ],
+          ),
         const SizedBox(height: 22),
         if (informativa)
           cajaInfo(
@@ -754,7 +838,31 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
     );
   }
 
+  Widget calificacionV3(int bloque) {
+    final notas = calificaciones;
+    final nota = notas['$bloque'];
+    final ps = preguntas.where((p) => p['bloque'] == bloque);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('RESULTADO DEL BLOQUE $bloque', style: TextStyle(color: Global.primary, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 12),
+      Text(nombresActuales[bloque]!, style: TextStyle(color: Global.text, fontSize: 22, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 12),
+      Text(!notas.containsKey('$bloque') ? 'Pendiente de completar' : nota == null ? 'No aplica' : '${nota.toStringAsFixed(1)} / 5',
+        style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: nota == null ? Global.textSecondary : colorNota(nota))),
+      const SizedBox(height: 10),
+      for (final p in ps)
+        ListTile(contentPadding: EdgeInsets.zero, title: Text('${numeroPregunta(p)} · ${p['texto']}'),
+          subtitle: Text('${valorDe('${p['numero']}') ?? 'Sin responder'}'),
+          onTap: () => irAPaso(pasos.indexWhere((x) => x.tipo == 'pregunta' && x.pregunta?['numero'] == p['numero']))),
+      const SizedBox(height: 12),
+      TextField(controller: justificaciones['$bloque'], readOnly: finalizada, minLines: 2, maxLines: 4,
+        maxLength: 1200, onChanged: (_) => marcarCambio(),
+        decoration: InputDecoration(labelText: 'Observaciones del bloque (opcional)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+    ]);
+  }
+
   Widget calificacionActual(int bloque) {
+    if (esV3) return calificacionV3(bloque);
     final elegida = puntajes['$bloque'];
     final delBloque = preguntas.where((p) => p['bloque'] == bloque).toList();
     return Column(
@@ -908,7 +1016,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
         const SizedBox(height: 12),
         cajaInfo(
           pendiente == null
-              ? 'Las preguntas obligatorias y las cuatro calificaciones están completas.'
+              ? (esV3 ? 'Las preguntas obligatorias están completas.' : 'Las preguntas obligatorias y las cuatro calificaciones están completas.')
               : 'Hay elementos pendientes. Puedes guardar un borrador o tocar cada elemento para completarlo.',
           icono: pendiente == null ? Icons.check_circle_outline : Icons.fact_check_outlined,
         ),
@@ -925,7 +1033,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
                       : Icons.radio_button_unchecked,
               color: respuestaCompleta(p) ? Global.primary : Global.textSecondary,
             ),
-            title: Text('Pregunta ${p['numero']} · ${p['texto']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+            title: Text('${esV3 ? 'Criterio' : 'Pregunta'} ${numeroPregunta(p)} · ${p['texto']}', maxLines: 2, overflow: TextOverflow.ellipsis),
             subtitle: Text(p['opcional'] == true ? 'Opcional' : p['tipo'] == 'informativa' ? 'Verificación posterior' : respuestaCompleta(p) ? 'Respondida' : 'Pendiente'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => irAPaso(pasos.indexWhere((x) => x.tipo == 'pregunta' && x.pregunta?['numero'] == p['numero'])),
@@ -935,10 +1043,10 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
         for (final bloque in [1, 3, 4, 5])
           ListTile(
             dense: true,
-            leading: Icon(puntajes.containsKey('$bloque') ? Icons.check_circle_outline : Icons.radio_button_unchecked,
-                color: puntajes.containsKey('$bloque') ? Global.primary : Global.textSecondary),
+            leading: Icon(calificaciones.containsKey('$bloque') ? Icons.check_circle_outline : Icons.radio_button_unchecked,
+                color: calificaciones.containsKey('$bloque') ? Global.primary : Global.textSecondary),
             title: Text('Calificación del bloque ${numeroVisibleBloque(bloque)}'),
-            subtitle: Text(puntajes.containsKey('$bloque') ? '${puntajes['$bloque']} de 5' : 'Pendiente'),
+            subtitle: Text(calificaciones.containsKey('$bloque') ? notaTexto(calificaciones['$bloque']) : 'Pendiente'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => irAPaso(pasos.indexWhere((x) => x.tipo == 'puntaje' && x.bloque == bloque)),
           ),
@@ -985,7 +1093,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
               ),
             ),
             child: Text(
-              '${numeroVisibleBloque(numero)}. ${nombresBloques[numero]}',
+              '${numeroVisibleBloque(numero)}. ${nombresActuales[numero]}',
               style: TextStyle(fontSize: 12, fontWeight: activo ? FontWeight.w600 : FontWeight.w400),
             ),
           );
@@ -1032,22 +1140,22 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
       );
     }
 
-    final puntajesPerfil = <String, int>{};
+    final perfilV3 = perfilGuardado!['version_formulario'] == 'HORECA-V3';
+    final nombresPerfil = perfilV3 ? nombresBloquesV3 : nombresBloques;
+    final puntajesPerfil = <String, num?>{};
     final almacenados = perfilGuardado!['puntajes'];
     if (almacenados is Map) {
       for (final bloque in [1, 3, 4, 5]) {
         final raw = almacenados['$bloque'];
-        if (raw is num && raw >= 0 && raw <= 5 && raw == raw.roundToDouble()) {
-          puntajesPerfil['$bloque'] = raw.toInt();
-        }
+        if (raw is num && raw >= 0 && raw <= 5) puntajesPerfil['$bloque'] = raw;
+        else if (perfilV3 && almacenados.containsKey('$bloque') && raw == null) puntajesPerfil['$bloque'] = null;
       }
     }
     final valores = [for (final bloque in [1, 3, 4, 5]) puntajesPerfil['$bloque']];
     final completo = valores.every((valor) => valor != null);
-    final double? indicePerfil = completo
-        ? valores.fold<int>(0, (suma, valor) => suma + valor!) / 4
-        : null;
+    final double? indicePerfil = double.tryParse('${perfilGuardado!['indice_ad07'] ?? ''}');
     final estaFinalizada = perfilGuardado!['estado'] == 'finalizada';
+    final sinAplicables = perfilV3 && puntajesPerfil.length == 4 && valores.every((v) => v == null);
     final fecha = fechaCorta(perfilGuardado!['fecha_visita'] ??
         perfilGuardado!['fecha_evaluacion'] ?? '');
 
@@ -1077,7 +1185,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
               const SizedBox(height: 7),
               Text(
                 '${estaFinalizada ? 'Última evaluación finalizada' : 'Último borrador guardado'}'
-                '${fecha.isEmpty ? '' : ' · $fecha'}',
+                '${fecha.isEmpty ? '' : ' · $fecha'} · ${etiquetaVersion(perfilGuardado!['version_formulario'])}',
                 style: TextStyle(fontSize: 12, color: tema.colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 22),
@@ -1085,7 +1193,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    indicePerfil == null ? 'Pendiente' : indicePerfil.toStringAsFixed(2),
+                    indicePerfil == null ? (sinAplicables ? 'No aplica' : 'Pendiente') : indicePerfil.toStringAsFixed(2),
                     style: TextStyle(
                       fontSize: 38,
                       height: 1,
@@ -1126,7 +1234,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  nombresBloques[bloque]!,
+                                  nombresPerfil[bloque]!,
                                   style: TextStyle(
                                     color: tema.colorScheme.onSurface,
                                     fontSize: 14,
@@ -1135,13 +1243,11 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
                               ),
                               const SizedBox(width: 12),
                               Text(
-                                puntajesPerfil['$bloque'] == null
-                                    ? 'Pendiente'
-                                    : '${puntajesPerfil['$bloque']} / 5',
+                                puntajesPerfil.containsKey('$bloque') ? notaTexto(puntajesPerfil['$bloque']) : 'Pendiente',
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
-                                  color: tema.colorScheme.onSurface,
+                                  color: perfilV3 && puntajesPerfil['$bloque'] != null ? colorNota(puntajesPerfil['$bloque']!) : tema.colorScheme.onSurface,
                                 ),
                               ),
                             ],
@@ -1178,7 +1284,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
                             child: Padding(
                               padding: const EdgeInsets.all(20),
                               child: Text(
-                                'Completa las cuatro calificaciones para ver el gráfico.',
+                                perfilV3 && puntajesPerfil.length == 4 ? 'El gráfico requiere cuatro bloques aplicables. Los resultados se muestran por separado.' : 'Completa los bloques para ver el gráfico.',
                                 style: TextStyle(
                                   color: tema.colorScheme.onSurfaceVariant,
                                   fontSize: 13,
@@ -1264,7 +1370,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
                           subtitle: Text(
                             '${fechaCorta(e['fecha_evaluacion'])} · '
                             '${e['estado'] == 'finalizada' ? 'Finalizada' : 'Borrador'} · '
-                            'AD-07: ${e['indice_ad07'] ?? 'Pendiente'}',
+                            '${etiquetaVersion(e['version_formulario'])} · AD-07: ${e['indice_ad07'] ?? (e['estado'] == 'finalizada' && e['version_formulario'] == 'HORECA-V3' ? 'No aplica' : 'Pendiente')}',
                           ),
                           trailing: const Icon(Icons.arrow_forward_ios, size: 16),
                           onTap: () {
@@ -1453,7 +1559,7 @@ class _VisitaAmbientalAsesorState extends State<VisitaAmbientalAsesor> {
                           child: Text(
                             actual.tipo == 'resumen'
                                 ? 'Revisión y cierre'
-                                : 'Bloque ${numeroVisibleBloque(actual.bloque)} · ${nombresBloques[actual.bloque]}',
+                                : 'Bloque ${numeroVisibleBloque(actual.bloque)} · ${nombresActuales[actual.bloque]}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

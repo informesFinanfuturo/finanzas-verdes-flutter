@@ -58,9 +58,7 @@ class _ViewactivosasesorState
           .toString()
           .toLowerCase();
 
-      final tipo = (activo['tipo'] ?? '')
-          .toString()
-          .toLowerCase();
+      final tipo = Global.etiquetaTipoActivo(activo['tipo'], activo['nombre']).toLowerCase();
 
       final cantidad = (activo['cantidad'] ?? '')
           .toString()
@@ -84,14 +82,7 @@ class _ViewactivosasesorState
     assetsByType = {};
 
     for (final activo in filteredAssets) {
-      final rawType =
-      (activo['tipo'] ?? 'Sin categoría')
-          .toString()
-          .trim();
-
-      final type = rawType.isEmpty
-          ? 'Sin categoría'
-          : rawType;
+      final type = Global.etiquetaTipoActivo(activo['tipo'], activo['nombre']);
 
       assetsByType.putIfAbsent(
         type,
@@ -510,19 +501,23 @@ class AssetGroup extends StatelessWidget {
         .toLowerCase();
 
     switch (normalizedType) {
+      case 'neveras y refrigeración':
       case 'neveras':
         return Icons.kitchen_rounded;
 
       case 'televisores':
         return Icons.tv_rounded;
 
+      case 'hornos eléctricos':
       case 'hornos':
         return Icons.microwave_rounded;
 
+      case 'aires acondicionados':
       case 'climatización':
       case 'climatizacion':
         return Icons.ac_unit_rounded;
 
+      case 'microondas y vitrinas calientes':
       case 'vitrinas':
         return Icons.storefront_rounded;
 
@@ -533,6 +528,7 @@ class AssetGroup extends StatelessWidget {
       case 'secadoras':
         return Icons.dry_cleaning_rounded;
 
+      case 'luminarias':
       case 'iluminación':
       case 'iluminacion':
         return Icons.lightbulb_rounded;
@@ -540,6 +536,7 @@ class AssetGroup extends StatelessWidget {
       case 'lavadoras':
         return Icons.local_laundry_service_rounded;
 
+      case 'lavavajillas industrial':
       case 'lava vajillas':
       case 'lavavajillas':
         return Icons.local_dining_rounded;
@@ -612,10 +609,7 @@ class _AssetCardState extends State<AssetCard> {
       fallback: 'Activo sin nombre',
     );
 
-    final String tipo = getValue(
-      'tipo',
-      fallback: 'Sin categoría',
-    );
+    final String tipo = Global.etiquetaTipoActivo(widget.activo['tipo'], widget.activo['nombre']);
 
     final String cantidad = getValue(
       'cantidad',

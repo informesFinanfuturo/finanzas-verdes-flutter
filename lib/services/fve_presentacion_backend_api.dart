@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 /// La generacion se realiza en Node.js. Flutter solo solicita, consulta estado y descarga.
 class FvePresentacionBackendApi {
@@ -49,7 +49,7 @@ class FvePresentacionBackendApi {
     final inicio = await http.post(
       Uri.parse('${base}fve/mipymes/$idMipyme/presentacion'),
       headers: headers,
-    ).timeout(const Duration(seconds: 25));
+     timeout: const Duration(seconds: 25));
     if (inicio.statusCode != 202) throw StateError(await _fallo(inicio, 'Inicio'));
     final respuesta = _leer(inicio);
     final id = respuesta['id']?.toString() ?? '';
@@ -64,7 +64,7 @@ class FvePresentacionBackendApi {
       final r = await http.get(
         Uri.parse('${base}fve/presentaciones/$id'),
         headers: headers,
-      ).timeout(const Duration(seconds: 20));
+       timeout: const Duration(seconds: 20));
       if (r.statusCode != 200) throw StateError(await _fallo(r, 'Consulta de estado'));
       estado = _leer(r);
       final actual = estado['estado']?.toString() ?? '';
@@ -78,7 +78,7 @@ class FvePresentacionBackendApi {
     final r = await http.get(
       Uri.parse('${base}fve/presentaciones/$id/archivo'),
       headers: headers,
-    ).timeout(const Duration(minutes: 2));
+     timeout: const Duration(minutes: 2));
     if (r.statusCode != 200) throw StateError(await _fallo(r, 'Descarga'));
     final Uint8List bytes = r.bodyBytes;
     if (bytes.length < 100 || bytes.length > 60 * 1024 * 1024 ||

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:finanzas_verdes/services/registro_revision.dart';
 
 import 'package:finanzas_verdes/app/routes/subrutes/adminRoutes.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/asesorRoutes.dart';
@@ -41,6 +42,8 @@ class _EditplantrabajoasesorState extends State<Editplantrabajoasesor> {
   bool loading = false;
 
   List tareas = [];
+  final _revision = RegistroRevision();
+  int? _planId;
 
   ClientController clientController = Get.find<ClientController>();
 
@@ -56,7 +59,9 @@ class _EditplantrabajoasesorState extends State<Editplantrabajoasesor> {
   void initState() {
     // TODO: implement initState
     super.initState();
-    if (clientController.PlanTrabajo != null) {
+    if (clientController.PlanTrabajo.isNotEmpty) {
+      _planId = int.tryParse('${clientController.PlanTrabajo["id_plan_trabajo"]}');
+      _revision.capture(clientController.PlanTrabajo["revision_registro"]);
       nombreCtrl.text =
           clientController.PlanTrabajo["nombre_plan_trabajo"] ?? '';
       descripcionCtrl.text = clientController.PlanTrabajo["descripcion"] ?? '';
@@ -293,7 +298,8 @@ class _EditplantrabajoasesorState extends State<Editplantrabajoasesor> {
       final clientController = Get.find<ClientController>();
 
       final result = await editPlanTrabajoApi(
-        idPlanTrabajo: clientController.PlanTrabajo["id_plan_trabajo"],
+        idPlanTrabajo: _planId ?? (throw StateError('No se pudo verificar el plan. Vuelve a abrirlo.')),
+        revisionRegistro: _revision.requiredValue,
         nombrePlanTrabajo: nombreCtrl.text.trim(),
         descripcion: descripcionCtrl.text.trim(),
         fechaFin: Utils.fechaBackend(fechaFin!),

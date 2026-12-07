@@ -1,9 +1,8 @@
-
 import 'dart:convert';
 
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 class AmbientalApi {
   static Future<Map<String, dynamic>> _request(
@@ -27,20 +26,17 @@ class AmbientalApi {
         uri,
         headers: headers,
         body: jsonEncode(cuerpo),
-      )
-          .timeout(const Duration(seconds: 30));
+       timeout: const Duration(seconds: 30));
     } else if (metodo == 'PATCH') {
       r = await http
           .patch(
         uri,
         headers: headers,
         body: jsonEncode(cuerpo),
-      )
-          .timeout(const Duration(seconds: 30));
+       timeout: const Duration(seconds: 30));
     } else {
       r = await http
-          .get(uri, headers: headers)
-          .timeout(const Duration(seconds: 30));
+          .get(uri, headers: headers, timeout: const Duration(seconds: 30));
     }
 
     final Map<String, dynamic> datos;
@@ -97,13 +93,15 @@ class AmbientalApi {
   static Future<Map<String, dynamic>> guardar({
     required int idMipyme,
     int? idEvaluacion,
-    required Map<String, dynamic> respuestas,    required Map<String, int> puntajes,
+    required Map<String, dynamic> respuestas,    required Map<String, num?> puntajes,
+    required String versionFormulario,
     required Map<String, String> justificaciones,
     required String observacion,
     required bool finalizar,
   }) {
     final cuerpo = {
       'respuestas': respuestas,      'puntajes': puntajes,
+      'version_formulario': versionFormulario,
       'justificaciones_bloques': justificaciones,
       'observacion_general': observacion,
       'finalizar': finalizar,

@@ -11,7 +11,7 @@ import 'package:finanzas_verdes/models/api/consumoApi.dart';
 import 'package:finanzas_verdes/models/api/fveInventarioApi.dart';
 import 'package:flutter/services.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 import 'package:image/image.dart' as img;
 
 /// Exportador local de PowerPoint. Solo consulta APIs existentes (GET).
@@ -292,39 +292,56 @@ class FvePresentacionEmpresaService {
 
     final respuestas = _map(evaluacion['respuestas']);
     final puntajes = _map(evaluacion['puntajes']);
-    for (final desde in [1, 9]) {
-      final v = <String, String>{};
-      for (var n = desde; n < desde + 8; n++) {
+    if (evaluacion['version_formulario'] == 'HORECA-V3') {
+      final numeros = preguntas.keys.toList()..sort();
+      final resumen = [for (final n in [1,3,4,5])
+        'Bloque $n: ${puntajes.containsKey('$n') && puntajes['$n'] == null ? 'No aplica' : _texto(puntajes['$n'])}'];
+      _agregarRespaldos(slides, fecha: _fecha(evaluacion['fecha_visita']),
+        identificador: 'HORECA-V3', titulo: 'Evaluación ambiental V3',
+        detalle: '${resumen.join(' | ')} | AD-07: ${_texto(evaluacion['indice_ad07'])}',
+        fuentes: 'Evaluación ambiental guardada.', limitaciones: 'No se imputan respuestas no registradas.');
+      for (final n in numeros) {
         final r = _map(respuestas['$n']);
-        v['Q${n}_TEXTO'] = preguntas[n] ?? 'Pregunta $n (texto no disponible)';
-        v['Q${n}_RESP'] = _texto(r['valor']);
-        v['Q${n}_OBS'] = _texto(r['observacion']);
+        _agregarRespaldos(slides, fecha: _fecha(evaluacion['fecha_visita']),
+          identificador: '$n', titulo: 'Criterio ambiental $n',
+          detalle: '${preguntas[n]} | Respuesta: ${_texto(r['valor'])} | Observación: ${_texto(r['observacion'])}',
+          fuentes: 'Cuestionario ambiental V3 guardado.', limitaciones: 'N/D significa sin registro.');
       }
-      if (desde == 9) {
-        for (final n in [1, 3, 4, 5]) {
-          v['S$n'] = _texto(puntajes['$n']);
+    } else {
+      for (final desde in [1, 9]) {
+        final v = <String, String>{};
+        for (var n = desde; n < desde + 8; n++) {
+          final r = _map(respuestas['$n']);
+          v['Q${n}_TEXTO'] = preguntas[n] ?? 'Pregunta $n (texto no disponible)';
+          v['Q${n}_RESP'] = _texto(r['valor']);
+          v['Q${n}_OBS'] = _texto(r['observacion']);
         }
-        v['AD07'] = _texto(evaluacion['indice_ad07']);
+        if (desde == 9) {
+          for (final n in [1, 3, 4, 5]) {
+            v['S$n'] = _texto(puntajes['$n']);
+          }
+          v['AD07'] = _texto(evaluacion['indice_ad07']);
+        }
+        slides.add(_PaginaExportacion(desde == 1 ? 4 : 5, v,
+          titulo: 'Evaluación ambiental (${desde == 1 ? '1/2' : '2/2'})'));
       }
-      slides.add(_PaginaExportacion(desde == 1 ? 4 : 5, v,
-        titulo: 'Evaluación ambiental (${desde == 1 ? '1/2' : '2/2'})'));
-    }
-
-    for (var n = 1; n <= 16; n++) {
-      final pregunta = preguntas[n] ?? 'Pregunta $n (texto no disponible)';
-      final respuesta = _map(respuestas['$n']);
-      final observacion = _texto(respuesta['observacion']);
-      if (pregunta.length > 90 || observacion.length > 70 ||
-          _texto(respuesta['valor']).length > 52) {
-        _agregarRespaldos(slides,
-          fecha: _fecha(evaluacion['fecha_visita']),
-          identificador: '$n',
-          titulo: 'Detalle de pregunta ambiental $n',
-          detalle: 'Pregunta: $pregunta | Respuesta: ${_texto(respuesta['valor'])} '
-              '| Observación: $observacion',
-          fuentes: 'Cuestionario ambiental guardado en la aplicación.',
-          limitaciones: 'No se han agregado respuestas no registradas.',
-        );
+  
+      for (var n = 1; n <= 16; n++) {
+        final pregunta = preguntas[n] ?? 'Pregunta $n (texto no disponible)';
+        final respuesta = _map(respuestas['$n']);
+        final observacion = _texto(respuesta['observacion']);
+        if (pregunta.length > 90 || observacion.length > 70 ||
+            _texto(respuesta['valor']).length > 52) {
+          _agregarRespaldos(slides,
+            fecha: _fecha(evaluacion['fecha_visita']),
+            identificador: '$n',
+            titulo: 'Detalle de pregunta ambiental $n',
+            detalle: 'Pregunta: $pregunta | Respuesta: ${_texto(respuesta['valor'])} '
+                '| Observación: $observacion',
+            fuentes: 'Cuestionario ambiental guardado en la aplicación.',
+            limitaciones: 'No se han agregado respuestas no registradas.',
+          );
+        }
       }
     }
 
@@ -469,7 +486,7 @@ class FvePresentacionEmpresaService {
       try {
         final r = await http.get(uri, headers: {
           'Authorization': 'Bearer $token',
-        }).timeout(const Duration(seconds: 12));
+        }, timeout: const Duration(seconds: 12));
         if (r.statusCode != 200 || r.bodyBytes.length > 8 * 1024 * 1024) {
           continue;
         }

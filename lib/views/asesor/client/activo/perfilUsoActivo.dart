@@ -1,359 +1,477 @@
-import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:flutter/material.dart';
 
-// FVE_PERFIL_USO_V2. Datos declarados. Compatible con fve_perfil_uso version 1.
 class PerfilUsoActivo extends StatefulWidget {
   final String tipo;
+  final String nombre;
+  final String categoria;
   final Map<String, dynamic>? inicial;
   final dynamic horarioEmpresa;
+  final dynamic historialUso;
   final ValueChanged<Map<String, dynamic>?> onChanged;
 
-  const PerfilUsoActivo({
-    super.key,
-    required this.tipo,
-    this.inicial,
-    this.horarioEmpresa,
-    required this.onChanged,
-  });
+  const PerfilUsoActivo({super.key, required this.tipo, required this.nombre,
+    required this.categoria, this.inicial, this.horarioEmpresa, this.historialUso,
+    required this.onChanged});
+
+  static const sinPreguntaV3 = <String>{
+    'NEVERAS_REFRIGERACION', 'CALENTADORES_AGUA', 'SANITARIOS',
+    'GRIFERIA', 'REDUCTORES_CAUDAL',
+  };
 
   @override
   State<PerfilUsoActivo> createState() => _PerfilUsoActivoState();
 }
 
-class _OpcionUso {
-  final String valor;
-  final String etiqueta;
-  const _OpcionUso(this.valor, this.etiqueta);
-}
-
-class _CampoUso {
-  final String codigo;
-  final String etiqueta;
-  final double maximo;
-  final List<String> modos;
-  const _CampoUso(this.codigo, this.etiqueta, this.maximo, this.modos);
-
-  bool visibleEn(String? modo) => modo != null && modos.contains(modo);
-}
-
-class _ConfigUso {
-  final String pregunta;
-  final String aclaracion;
-  final List<_OpcionUso> opciones;
-  final List<_CampoUso> campos;
-  const _ConfigUso(this.pregunta, this.aclaracion, this.opciones, this.campos);
-}
-
 class _PerfilUsoActivoState extends State<PerfilUsoActivo> {
   String? _modo;
-  final Map<String, double> _mediciones = {};
+  Map<String, dynamic>? _perfilActual;
+  int _revision = 0;
+  bool get _capturaV3 => widget.categoria.isNotEmpty &&
+      widget.categoria != 'OTRO' &&
+      !PerfilUsoActivo.sinPreguntaV3.contains(widget.categoria);
 
-  static const _desconocido = _OpcionUso('desconocido', 'No se conoce');
-  static const _apagado = _OpcionUso('apagado', 'Se apaga o desconecta al cerrar');
-  static const _continuo = _OpcionUso('continuo', 'Permanece conectado las 24 horas');
-  static const _continuoEncendido = _OpcionUso('continuo', 'Permanece encendido las 24 horas');
-  static const _espera = _OpcionUso('espera', 'Queda encendido en espera o reposo');
-  static const _parcial = _OpcionUso('parcial', 'Funciona algunas horas después del cierre');
-  static const _sinUso = _OpcionUso('sin_uso', 'No se utiliza fuera del horario');
-  static const _usoFuera = _OpcionUso('uso_fuera', 'Sí se utiliza fuera del horario');
+  Map<String, dynamic>? get _perfilReal {
+    final p = _perfilActual;
+    if (p == null) return null;
+    if (p['metodologia'] == 'SV_V3') {
+      final real = p['uso_real'];
+      return real is Map ? Map<String, dynamic>.from(real) : null;
+    }
+    return p;
+  }
 
-  static const _horasUso = _CampoUso(
-    'horas_uso_dia', 'Horas totales de uso al día (incluye fuera de horario)', 24,
-    ['apagado', 'espera', 'parcial'],
-  );
-  static const _horasExtra = _CampoUso(
-    'horas_fuera_horario_dia', 'Horas de uso después del cierre (incluidas en el total)', 24,
-    ['parcial'],
-  );
-  static const _ciclos = _CampoUso(
-    'ciclos_semana', 'Ciclos totales de uso por semana', 10000,
-    ['sin_uso', 'uso_fuera'],
-  );
-  static const _minutosCiclo = _CampoUso(
-    'minutos_ciclo', 'Duración aproximada de un ciclo (minutos)', 1440,
-    ['sin_uso', 'uso_fuera'],
-  );
-  static const _minutosAgua = _CampoUso(
-    'minutos_uso_dia', 'Minutos totales de uso al día', 1440,
-    ['sin_uso', 'uso_fuera'],
-  );
-  static const _descargas = _CampoUso(
-    'descargas_dia', 'Descargas totales del sanitario al día', 10000,
-    ['sin_uso', 'uso_fuera'],
-  );
+  // Se ofrece recuperar el último perfil compatible, pero nunca se aplica solo.
+  Map<String, dynamic>? get _historicoReal {
+    if (_perfilReal != null || widget.historialUso is! List) return null;
+    for (final registro in (widget.historialUso as List).reversed) {
+      if (registro is! Map || registro['perfil'] is! Map) continue;
+      final p = registro['perfil'] as Map;
+      final real = p['metodologia'] == 'SV_V3' ? p['uso_real'] : p;
+      if (real is Map && real['version'] == 1 &&
+          real['tipo_activo'] == widget.tipo && real['fuente'] == 'declarado_empresa' &&
+          const ['apagado','continuo','espera','parcial','sin_uso','uso_fuera','desconocido'].contains(real['modo']) &&
+          real['mediciones'] is Map) return Map<String, dynamic>.from(real);
+    }
+    return null;
+  }
 
-  _ConfigUso _config(String tipo) {
-    switch (tipo) {
-      case 'Neveras':
-        return const _ConfigUso(
-          '¿La nevera permanece conectada cuando el establecimiento cierra?',
-          'Conectada no significa que el compresor funcione sin parar: trabaja por ciclos.',
-          [_continuo, _apagado, _parcial, _desconocido],
-          [_horasExtra],
-        );
-      case 'Refrigeración':
-        return const _ConfigUso(
-          '¿El equipo de refrigeración permanece conectado fuera de la jornada?',
-          'Si mantiene los productos fríos todo el tiempo, selecciona funcionamiento continuo.',
-          [_continuo, _apagado, _parcial, _desconocido],
-          [_horasExtra],
-        );
-      case 'Vitrinas':
-        return const _ConfigUso(
-          '¿La vitrina sigue consumiendo energía después del cierre?',
-          'Considera refrigeración, calentamiento o iluminación, según el tipo de vitrina.',
-          [_continuo, _apagado, _parcial, _desconocido],
-          [_horasExtra],
-        );
-      case 'Iluminación':
-        return const _ConfigUso(
-          '¿Qué sucede con esta luminaria o grupo de luminarias al cerrar?',
-          'Registra el comportamiento de las unidades descritas en este activo, no el de todo el negocio.',
-          [_apagado, _continuoEncendido, _parcial, _desconocido],
-          [_horasUso, _horasExtra],
-        );
-      case 'Climatización':
-        return const _ConfigUso(
-          '¿El aire acondicionado o ventilador permanece encendido al cerrar?',
-          'Distingue entre apagado, modo de espera y funcionamiento fuera de la jornada.',
-          [_apagado, _espera, _continuoEncendido, _parcial, _desconocido],
-          [_horasUso, _horasExtra],
-        );
-      case 'Hornos':
-        return const _ConfigUso(
-          '¿Qué sucede con el horno al terminar la jornada?',
-          'Estar encendido para mantener temperatura no equivale a estar cocinando.',
-          [_apagado, _espera, _parcial, _desconocido],
-          [_horasUso, _horasExtra],
-        );
-      case 'Televisores':
-        return const _ConfigUso(
-          '¿Qué sucede con el televisor cuando la empresa cierra?',
-          'El modo de espera consume energía aunque la pantalla parezca apagada.',
-          [_apagado, _espera, _continuoEncendido, _parcial, _desconocido],
-          [_horasUso, _horasExtra],
-        );
-      case 'Lavadoras':
-        return const _ConfigUso(
-          '¿La lavadora realiza ciclos fuera del horario de atención?',
-          'El uso se caracteriza mejor por ciclos que por horas de conexión.',
-          [_sinUso, _usoFuera, _desconocido],
-          [_ciclos, _minutosCiclo],
-        );
-      case 'Lava vajillas':
-        return const _ConfigUso(
-          '¿El lavavajillas realiza ciclos fuera del horario de atención?',
-          'Indica los ciclos de lavado habituales, no las horas que permanece conectado.',
-          [_sinUso, _usoFuera, _desconocido],
-          [_ciclos, _minutosCiclo],
-        );
-      case 'Secadoras':
-        return const _ConfigUso(
-          '¿La secadora realiza ciclos fuera del horario de atención?',
-          'Indica los ciclos de secado habituales, no las horas que permanece conectada.',
-          [_sinUso, _usoFuera, _desconocido],
-          [_ciclos, _minutosCiclo],
-        );
-      case 'Grifos':
-        return const _ConfigUso(
-          '¿Se utiliza este grifo fuera del horario de atención?',
-          'Registra minutos de uso del punto de agua, no el tiempo que la llave queda instalada.',
-          [_sinUso, _usoFuera, _desconocido],
-          [_minutosAgua],
-        );
-      case 'Reductores de caudal':
-        return const _ConfigUso(
-          '¿Se utiliza fuera del horario el grifo o ducha con reductor?',
-          'El reductor no funciona por horas; importa el tiempo de uso del punto de agua.',
-          [_sinUso, _usoFuera, _desconocido],
-          [_minutosAgua],
-        );
-      case 'Sanitarios':
-        return const _ConfigUso(
-          '¿Este sanitario se utiliza fuera del horario de atención?',
-          'Para el consumo de agua se cuentan descargas, no horas conectado.',
-          [_sinUso, _usoFuera, _desconocido],
-          [_descargas],
-        );
-      default:
-        return const _ConfigUso(
-          '¿El activo permanece encendido o se utiliza después del cierre?',
-          'Selecciona solo lo que conozcas sobre el uso real de este equipo.',
-          [_apagado, _espera, _continuoEncendido, _parcial, _desconocido],
-          [_horasUso, _horasExtra],
-        );
+  void _publicar(Map<String, dynamic> perfil) {
+    _perfilActual = perfil;
+    widget.onChanged(perfil);
+  }
+
+  void _guardarUsoReal(Map<String, dynamic> real) {
+    final actual = _perfilActual;
+    // No sustituir el perfil metodológico con una declaración de funcionamiento.
+    if (actual != null && actual['metodologia'] == 'SV_V3') {
+      _publicar({...actual, 'uso_real': real});
+    } else {
+      _publicar(real);
     }
   }
+  String _valor = '';
+  bool get _vitrina => widget.categoria == 'MICROONDAS_VITRINAS' &&
+      (['vitrinas calientes','vitrinas'].contains(widget.tipo.toLowerCase()) ||
+       widget.nombre.toLowerCase().contains('vitrina'));
+  bool get _automatico => widget.categoria == 'LUMINARIAS' || _vitrina;
+  bool get _porSemana => ['LAVADORAS', 'SECADORAS'].contains(widget.categoria);
+  bool get _porDia => widget.categoria == 'LAVAVAJILLAS_INDUSTRIAL';
+  bool get _ciclos => _porSemana || _porDia;
+  bool get _permiteJornada => ['AIRES_ACONDICIONADOS', 'TELEVISORES',
+    'EXTRACTORES', 'VENTILADORES'].contains(widget.categoria);
+  String get _clave => _porSemana ? 'ciclos_semana' : _porDia ? 'ciclos_dia' : 'horas_uso_dia';
+  double get _maximo => _ciclos ? 10000 : 24;
+
+  // Solo se utiliza un horario confirmado en la ficha de la empresa.
+  // Un cierre igual o anterior a la apertura corresponde a un turno nocturno.
+  Map<String, double>? _jornada() {
+    final h = widget.horarioEmpresa;
+    if (h is! Map || h['confirmado'] != true || h['dias'] is! Map) return null;
+    final dias = h['dias'] as Map;
+    if (dias.isEmpty || dias.length > 7) return null;
+    int? minutos(dynamic v) {
+      if (v is! String || !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(v)) return null;
+      final p = v.split(':');
+      return int.parse(p[0]) * 60 + int.parse(p[1]);
+    }
+    const nombres = ['lunes','martes','miercoles','jueves','viernes','sabado','domingo'];
+    final ocupados = <int>{};
+    var total = 0;
+    for (final e in dias.entries) {
+      final indice = nombres.indexOf(e.key.toString());
+      final t = e.value;
+      if (indice < 0 || t is! Map) return null;
+      final a = minutos(t['inicio']);
+      final b = minutos(t['fin']);
+      if (a == null || b == null) return null;
+      final duracion = b <= a ? b + 1440 - a : b - a;
+      for (var i = 0; i < duracion; i++) {
+        if (!ocupados.add((indice * 1440 + a + i) % 10080)) return null;
+      }
+      total += duracion;
+    }
+    return {'horas_uso_dia': total / 60 / dias.length,
+      'horas_uso_semana': total / 60, 'dias_uso_semana': dias.length.toDouble()};
+  }
+
+  String _formato(double n) => n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(2).replaceAll('.', ',');
+  String get _pregunta {
+    if (widget.categoria == 'LAVADORAS') return '¿Cuántas lavadas realiza por semana?';
+    if (widget.categoria == 'SECADORAS') return '¿Cuántas secadas realiza por semana?';
+    if (_porDia) return '¿Cuántas lavadas realiza al día?';
+    if (widget.categoria == 'TELEVISORES') return '¿Cuántas horas al día está encendido el televisor?';
+    return '¿Cuántas horas al día utiliza el equipo?';
+  }
+  String get _unidad => _porSemana ? 'ciclos/semana' : _porDia ? 'ciclos/día' : 'h/día';
 
   @override
-  void initState() {
-    super.initState();
-    _cargar(widget.inicial);
-  }
+  void initState() { super.initState(); _cargar(); }
 
   @override
   void didUpdateWidget(covariant PerfilUsoActivo oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.tipo != widget.tipo) {
-      _modo = null;
-      _mediciones.clear();
-      _cargar(widget.inicial);
+    if (oldWidget.tipo != widget.tipo || oldWidget.categoria != widget.categoria ||
+        (!identical(oldWidget.inicial, widget.inicial) &&
+         !identical(_perfilActual, widget.inicial))) {
+      _cargar();
+      _revision++;
     }
   }
 
-  void _cargar(Map<String, dynamic>? data) {
-    if (data == null || data['tipo_activo'] != widget.tipo) return;
-    final guardado = data['modo']?.toString();
-    if (!_config(widget.tipo).opciones.any((o) => o.valor == guardado)) return;
-    _modo = guardado;
-    final raw = data['mediciones'];
-    if (raw is Map) {
-      for (final entry in raw.entries) {
-        final valor = entry.value;
-        if (valor is num && valor.isFinite) {
-          _mediciones[entry.key.toString()] = valor.toDouble();
-        }
-      }
+  void _cargar() {
+    _modo = null;
+    _valor = '';
+    final p = widget.inicial;
+    _perfilActual = p != null && p['tipo_activo'] == widget.tipo ? p : null;
+    if (p == null || p['tipo_activo'] != widget.tipo || _automatico ||
+        p['metodologia'] != 'SV_V3') return;
+    if (p['modo'] == 'desconocido') { _modo = 'desconocido'; return; }
+    final m = p['mediciones'];
+    if (m is! Map) return;
+    final v = m[_clave];
+    if (v is num && v.isFinite && v >= 0 && v <= _maximo && (!_ciclos || v == v.roundToDouble())) {
+      _valor = v.toString();
+      _modo = !_ciclos && p['modo'] == 'jornada' && _permiteJornada && _jornada() != null
+        ? 'jornada' : (_ciclos ? 'ciclos' : 'horas');
     }
+  }
+
+  double? _numero() {
+    final n = double.tryParse(_valor.trim().replaceAll(',', '.'));
+    if (n == null || !n.isFinite || n < 0 || n > _maximo || (_ciclos && n != n.roundToDouble())) return null;
+    return n;
   }
 
   void _emitir() {
-    if (_modo == null) {
-      widget.onChanged(null);
-      return;
+    final modo = _modo;
+    if (modo == null) return;
+    Map<String, double> datos = {};
+    if (modo == 'jornada') {
+      final jornada = _jornada();
+      if (jornada == null) return;
+      datos = jornada;
+    } else if (modo != 'desconocido') {
+      final n = _numero();
+      if (n == null) return;
+      datos = {_clave: n};
     }
-    final visibles = _config(widget.tipo).campos
-        .where((campo) => campo.visibleEn(_modo))
-        .map((campo) => campo.codigo).toSet();
-    final validas = <String, double>{};
-    for (final entry in _mediciones.entries) {
-      if (visibles.contains(entry.key) && entry.value.isFinite) {
-        validas[entry.key] = entry.value;
-      }
-    }
-    widget.onChanged({
-      'version': 1,
-      'tipo_activo': widget.tipo,
-      'modo': _modo,
-      'mediciones': validas,
+    final real = _perfilReal;
+    _publicar({'version': 1, 'metodologia': 'SV_V3',
+      'tipo_activo': widget.tipo, 'modo': modo, 'mediciones': datos,
       'fuente': 'declarado_empresa',
+      if (real != null) 'uso_real': real,
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.tipo.trim().isEmpty) return const SizedBox.shrink();
     final tema = Theme.of(context);
-    final cfg = _config(widget.tipo);
-    final dias = widget.horarioEmpresa is Map
-        ? (widget.horarioEmpresa as Map)['dias'] : null;
-    final tieneHorario = dias is Map && dias.isNotEmpty;
-    final campos = cfg.campos.where((c) => c.visibleEn(_modo)).toList();
-
+    final jornada = _jornada();
+    final puedeJornada = _permiteJornada && jornada != null;
+    final modo = _modo == 'jornada' && !puedeJornada ? 'horas' : _modo;
+    final opciones = <String, String>{
+      if (puedeJornada) 'jornada': 'Durante toda la jornada (${_formato(jornada!['horas_uso_semana']!)} h/semana)',
+      _ciclos ? 'ciclos' : 'horas': _ciclos ? 'Registrar cantidad' : (puedeJornada ? 'Una cantidad de horas diferente' : 'Registrar horas'),
+      'desconocido': 'No se conoce',
+    };
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Global.primary.withOpacity(0.045),
+      decoration: BoxDecoration(color: tema.colorScheme.primary.withOpacity(0.045),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Global.primary.withOpacity(0.17)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Icon(Icons.schedule_outlined, size: 20, color: Global.primary),
-            const SizedBox(width: 9),
-            Expanded(child: Text('Uso y funcionamiento del equipo',
-              style: tema.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
-          ]),
-          const SizedBox(height: 7),
-          Text(tieneHorario
-              ? 'Se usa como referencia el horario de la empresa. El uso de este equipo puede ser distinto.'
-              : 'No hay horario empresarial disponible. Registra solo el uso que conozcas.',
-            style: tema.textTheme.bodySmall),
-          const SizedBox(height: 13),
-          Text(cfg.pregunta, style: tema.textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w600)),
+        border: Border.all(color: tema.colorScheme.primary.withOpacity(0.17))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [Icon(Icons.schedule_outlined, size: 20, color: tema.colorScheme.primary),
+          const SizedBox(width: 9), Expanded(child: Text('Uso y funcionamiento del equipo',
+            style: tema.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)))]),
+        const SizedBox(height: 12),
+        if (_capturaV3 && _automatico) ...[
+          Text('Horario del establecimiento', style: tema.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          Text(cfg.aclaracion, style: tema.textTheme.bodySmall?.copyWith(
-            color: tema.colorScheme.onSurface.withOpacity(0.7))),
+          Text(jornada == null ? 'Sin horario confirmado' : '${_formato(jornada['horas_uso_semana']!)} horas semanales', style: tema.textTheme.bodySmall),
+        ] else if (_capturaV3) ...[
+          Text(_pregunta, style: tema.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
-            key: ValueKey('modo-${widget.tipo}'),
-            initialValue: _modo,
+            key: ValueKey('modo-${widget.categoria}-$puedeJornada-$_revision'),
+            initialValue: opciones.containsKey(modo) ? modo : null,
             isExpanded: true,
-            decoration: InputDecoration(
-              labelText: 'Comportamiento del activo',
-              filled: true,
-              fillColor: tema.colorScheme.surface,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            items: cfg.opciones.map((op) => DropdownMenuItem<String>(
-              value: op.valor,
-              child: Text(op.etiqueta, overflow: TextOverflow.ellipsis),
-            )).toList(),
-            onChanged: (valor) {
-              setState(() {
-                if (valor != _modo) _mediciones.clear();
-                _modo = valor;
-              });
+            decoration: InputDecoration(labelText: 'Uso del equipo', filled: true,
+              fillColor: tema.colorScheme.surface, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+            items: opciones.entries.map((e) => DropdownMenuItem(value: e.key,
+              child: Text(e.value, overflow: TextOverflow.ellipsis))).toList(),
+            onChanged: (v) {
+              setState(() { if (_modo != v) _valor = ''; _modo = v; });
               _emitir();
             },
           ),
-          if (_modo == 'continuo') ...[
-            const SizedBox(height: 9),
-            Text(widget.tipo == 'Neveras' || widget.tipo == 'Refrigeración'
-                ? 'Si el equipo permanece conectado las 24 horas, no ingreses horas adicionales. El compresor opera por ciclos.'
-                : 'El equipo permanece encendido o conectado según lo declarado. No necesitas calcular horas fuera de la jornada.',
-              style: tema.textTheme.bodySmall),
-          ],
-          if (campos.isNotEmpty) ...[
+          if (modo == 'horas' || modo == 'ciclos') ...[
             const SizedBox(height: 12),
-            LayoutBuilder(builder: (context, limites) {
-              final ancho = limites.maxWidth >= 610
-                  ? (limites.maxWidth - 12) / 2 : limites.maxWidth;
-              return Wrap(spacing: 12, runSpacing: 12, children: [
-                for (final campo in campos)
-                  SizedBox(width: ancho, child: TextFormField(
-                    key: ValueKey('${widget.tipo}-${_modo}-${campo.codigo}'),
-                    initialValue: _mediciones[campo.codigo]?.toString(),
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    autovalidateMode: AutovalidateMode.onUserInteraction,
-                    decoration: InputDecoration(
-                      labelText: campo.etiqueta,
-                      helperText: 'Opcional. Solo valores conocidos o medidos.',
-                      filled: true,
-                      fillColor: tema.colorScheme.surface,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    validator: (texto) {
-                      if (texto == null || texto.trim().isEmpty) return null;
-                      final numero = double.tryParse(texto.trim().replaceAll(',', '.'));
-                      return numero == null || !numero.isFinite ||
-                              numero < 0 || numero > campo.maximo
-                          ? 'Valor válido: entre 0 y ${campo.maximo}' : null;
-                    },
-                    onChanged: (texto) {
-                      final numero = double.tryParse(texto.trim().replaceAll(',', '.'));
-                      if (numero == null || !numero.isFinite ||
-                          numero < 0 || numero > campo.maximo) {
-                        _mediciones.remove(campo.codigo);
-                      } else {
-                        _mediciones[campo.codigo] = numero;
-                      }
-                      _emitir();
-                    },
-                  )),
-              ]);
-            }),
+            TextFormField(
+              key: ValueKey('${widget.categoria}-$modo-$_revision'), initialValue: _valor,
+              keyboardType: TextInputType.numberWithOptions(decimal: !_ciclos),
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              decoration: InputDecoration(labelText: _ciclos ? 'Cantidad de ciclos' : 'Horas de funcionamiento',
+                suffixText: _unidad, filled: true, fillColor: tema.colorScheme.surface,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+              validator: (_) => _numero() == null ? 'Ingresa un valor válido o selecciona No se conoce.' : null,
+              onChanged: (v) { _valor = v; if (_modo != modo) _modo = modo; _emitir(); },
+            ),
           ],
-          const SizedBox(height: 11),
-          Text('Información declarada por la empresa. No reemplaza mediciones, '
-              'no cambia automáticamente el consumo de la ficha técnica ni la elegibilidad.',
-            style: tema.textTheme.bodySmall?.copyWith(
-              color: tema.colorScheme.onSurface.withOpacity(0.65))),
         ],
-      ),
+        if (_capturaV3) ...[
+          const SizedBox(height: 16),
+          Divider(color: tema.dividerColor),
+          const SizedBox(height: 10),
+        ],
+        if (_historicoReal != null) ...[
+          OutlinedButton.icon(
+            icon: const Icon(Icons.history, size: 18),
+            label: const Text('Recuperar respuesta anterior'),
+            onPressed: () {
+              final previo = _historicoReal;
+              if (previo == null) return;
+              _guardarUsoReal(previo);
+              setState(() { _revision++; });
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
+        UsoRealActivo(
+          key: ValueKey('real-${widget.tipo}-${widget.categoria}-$_revision'),
+          tipo: widget.tipo,
+          categoria: widget.categoria,
+          inicial: _perfilReal,
+          horario: jornada,
+          mostrarHorario: !_capturaV3,
+          onChanged: (real) {
+            _guardarUsoReal(real);
+            setState(() {});
+          },
+        ),
+      ]),
     );
+  }
+}
+
+
+/// Captura declarada por la empresa. No sustituye los parámetros de Sentido Verde.
+class UsoRealActivo extends StatefulWidget {
+  final String tipo;
+  final String categoria;
+  final Map<String, dynamic>? inicial;
+  final Map<String, double>? horario;
+  final bool mostrarHorario;
+  final ValueChanged<Map<String, dynamic>> onChanged;
+
+  const UsoRealActivo({super.key, required this.tipo, required this.categoria,
+    this.inicial, this.horario, this.mostrarHorario = true, required this.onChanged});
+
+  @override
+  State<UsoRealActivo> createState() => _UsoRealActivoState();
+}
+
+class _UsoRealActivoState extends State<UsoRealActivo> {
+  String? _modo;
+  Map<String, dynamic> _datos = {};
+  final Map<String, String> _texto = {};
+
+  bool get _nevera => widget.categoria == 'NEVERAS_REFRIGERACION';
+  bool get _agua => ['SANITARIOS', 'GRIFERIA', 'REDUCTORES_CAUDAL'].contains(widget.categoria);
+  bool get _lavado => ['LAVADORAS', 'SECADORAS', 'LAVAVAJILLAS_INDUSTRIAL'].contains(widget.categoria);
+  bool get _otro => widget.categoria.isEmpty || widget.categoria == 'OTRO';
+
+  String get _pregunta {
+    if (_nevera) return '¿Qué sucede con el refrigerador al terminar la jornada?';
+    if (_agua) return '¿Se utiliza este punto de agua fuera del horario de atención?';
+    if (_lavado) return '¿Se utiliza este equipo fuera del horario de atención?';
+    if (widget.categoria == 'LUMINARIAS') return '¿Qué sucede con la iluminación al cerrar el establecimiento?';
+    if (widget.categoria == 'AIRES_ACONDICIONADOS') return '¿Qué sucede con la climatización al cerrar?';
+    if (widget.categoria == 'CALENTADORES_AGUA') return '¿Qué sucede con el calentador de agua al cerrar?';
+    if (widget.categoria == 'TELEVISORES') return '¿Qué sucede con el televisor al cerrar?';
+    return '¿Qué sucede con este equipo al terminar la jornada?';
+  }
+
+  Map<String, String> get _opciones {
+    if (_nevera) return {
+      'apagado': 'Se apaga o desconecta completamente al cerrar',
+      'continuo': 'Permanece conectado las 24 horas',
+      'parcial': 'Funciona algunas horas después del cierre',
+      'desconocido': 'No se conoce',
+    };
+    if (_agua || _lavado || _otro) return {
+      'sin_uso': 'No se utiliza fuera de la jornada',
+      'uso_fuera': 'También se utiliza fuera de la jornada',
+      'desconocido': 'No se conoce',
+    };
+    if (widget.categoria == 'LUMINARIAS') return {
+      'apagado': 'Se apaga completamente al cerrar',
+      'continuo': 'Permanece encendida las 24 horas',
+      'parcial': 'Parte de la iluminación queda encendida al cerrar',
+      'desconocido': 'No se conoce',
+    };
+    return {
+      'apagado': 'Se apaga o desconecta completamente al cerrar',
+      'continuo': 'Permanece conectado o encendido',
+      'espera': 'Permanece en modo de espera',
+      'parcial': 'Funciona algunas horas después del cierre',
+      'desconocido': 'No se conoce',
+    };
+  }
+
+  static const _historicos = <String, String>{
+    'apagado': 'Se apaga al cierre', 'continuo': 'Funcionamiento continuo',
+    'espera': 'Modo de espera', 'parcial': 'Funcionamiento parcial',
+    'sin_uso': 'Sin uso al cierre', 'uso_fuera': 'Uso fuera del horario',
+    'desconocido': 'No se conoce',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.inicial;
+    if (p == null || p['tipo_activo'] != widget.tipo) return;
+    final modo = p['modo'];
+    if (modo is String && _historicos.containsKey(modo)) _modo = modo;
+    final m = p['mediciones'];
+    if (m is Map) {
+      _datos = Map<String, dynamic>.from(m);
+      for (final e in _datos.entries) {
+        if (e.value is num) _texto[e.key] = e.value.toString();
+      }
+    }
+  }
+
+  Map<String, (String, String, double)> get _campos {
+    if (_modo == null || _modo == 'desconocido') return {};
+    if (_agua) {
+      if (widget.categoria == 'SANITARIOS') return {'descargas_dia': ('Descargas al día, si se conoce', 'descargas/día', 10000)};
+      return {'usos_dia': ('Usos al día, si se conoce', 'usos/día', 10000),
+        'minutos_uso_dia': ('Minutos de uso al día, si se conoce', 'min/día', 1440)};
+    }
+    if (_modo == 'parcial') return {
+      'horas_fuera_horario_dia': ('Horas adicionales después del cierre', 'h/día', 24),
+      if (widget.categoria == 'LUMINARIAS')
+        'porcentaje_encendido_fuera': ('Porcentaje de iluminación que queda encendida', '%', 100),
+    };
+    return {};
+  }
+
+  double? _numero(String valor, double maximo) {
+    final n = double.tryParse(valor.trim().replaceAll(',', '.'));
+    return n != null && n.isFinite && n >= 0 && n <= maximo ? n : null;
+  }
+
+  void _emitir() {
+    if (_modo == null) return;
+    final datos = Map<String, dynamic>.from(_datos);
+    for (final e in _campos.entries) {
+      final raw = (_texto[e.key] ?? '').trim();
+      if (raw.isEmpty) {
+        datos.remove(e.key);
+      } else {
+        final n = _numero(raw, e.value.$3);
+        if (n == null) return;
+        datos[e.key] = n;
+      }
+    }
+    widget.onChanged({'version': 1, 'tipo_activo': widget.tipo,
+      'modo': _modo, 'mediciones': datos, 'fuente': 'declarado_empresa'});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final opciones = _opciones;
+    if (_modo != null && !opciones.containsKey(_modo)) {
+      opciones[_modo!] = _historicos[_modo!]!;
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(_pregunta, style: tema.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+      if (widget.mostrarHorario && !_agua && widget.horario != null) ...[
+        const SizedBox(height: 6),
+        Text('Horario del establecimiento: ${widget.horario!['horas_uso_semana']!.toStringAsFixed(1)} h/semana',
+          style: tema.textTheme.bodySmall),
+      ],
+      const SizedBox(height: 10),
+      PopupMenuButton<String>(
+        key: const ValueKey('uso-real-modo'),
+        tooltip: 'Uso real del activo',
+        initialValue: _modo,
+        position: PopupMenuPosition.under,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 180, maxWidth: 420),
+        itemBuilder: (_) => [
+          for (final e in opciones.entries)
+            PopupMenuItem<String>(
+              key: ValueKey('uso-real-opcion-${e.key}'),
+              value: e.key,
+              child: Text(e.value, softWrap: true),
+            ),
+        ],
+        onSelected: (v) {
+          if (v == _modo) return;
+          setState(() { _modo = v; _datos = {}; _texto.clear(); });
+          _emitir();
+        },
+        child: InputDecorator(
+          isEmpty: false,
+          decoration: InputDecoration(
+            labelText: 'Uso real del activo',
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            filled: true,
+            isDense: false,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            fillColor: tema.colorScheme.surface,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          child: Row(children: [
+            Expanded(child: Text(
+              opciones[_modo] ?? 'Selecciona una opción',
+              key: const ValueKey('uso-real-modo-valor'),
+              softWrap: true,
+              style: tema.textTheme.bodyLarge,
+            )),
+            const SizedBox(width: 8),
+            Icon(Icons.arrow_drop_down, color: tema.colorScheme.onSurfaceVariant),
+          ]),
+        ),
+      ),
+      for (final e in _campos.entries) ...[
+        const SizedBox(height: 12),
+        TextFormField(
+          key: ValueKey('uso-real-$_modo-${e.key}'), initialValue: _texto[e.key] ?? '',
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          autovalidateMode: AutovalidateMode.onUserInteraction,
+          decoration: InputDecoration(labelText: e.value.$1, suffixText: e.value.$2,
+            filled: true, fillColor: tema.colorScheme.surface,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+          validator: (v) => (v ?? '').trim().isEmpty || _numero(v!, e.value.$3) != null
+              ? null : 'Ingresa un valor entre 0 y ${e.value.$3.toInt()}.',
+          onChanged: (v) { _texto[e.key] = v; _emitir(); },
+        ),
+      ],
+    ]);
   }
 }

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/main.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 class FveApiException implements Exception {
   final String message;
@@ -49,6 +49,7 @@ Future<Map<String, dynamic>> iniciarProcesoFveApi({
       'Authorization': 'Bearer $token',
     },
     body: jsonEncode({'id_diagnostico': idDiagnostico}),
+    timeout: const Duration(seconds: 25),
   );
   return _decodeFveResponse(response);
 }
@@ -102,8 +103,21 @@ Future<Map<String, dynamic>> obtenerSeleccionFveApi({required int idProceso}) as
   return _decodeFveResponse(response);
 }
 
+Future<Map<String, dynamic>> evaluarSeleccionFveApi({
+  required int idProceso, required List<Map<String, dynamic>> lineas,
+}) async {
+  final token = GetStorage().read('token');
+  final response = await http.post(
+    Uri.parse('${Global.baseUrl}fve/procesos/$idProceso/seleccion/evaluar'),
+    headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'},
+    body: jsonEncode({'lineas': lineas}),
+  );
+  return _decodeFveResponse(response);
+}
+
 Future<Map<String, dynamic>> guardarSeleccionFveApi({
   required int idProceso, required List<Map<String, dynamic>> lineas,
+  bool sinReemplazos = false,
 }) async {
   final token = GetStorage().read('token');
   final response = await http.put(
@@ -116,6 +130,7 @@ Future<Map<String, dynamic>> guardarSeleccionFveApi({
 
 Future<Map<String, dynamic>> confirmarSeleccionFveApi({
   required int idProceso, required List<Map<String, dynamic>> lineas,
+  bool sinReemplazos = false,
 }) async {
   final token = GetStorage().read('token');
   final response = await http.post(

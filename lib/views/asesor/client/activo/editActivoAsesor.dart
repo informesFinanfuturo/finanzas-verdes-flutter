@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/services/registro_revision.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/asesorRoutes.dart';
 import 'package:finanzas_verdes/controllers/ClientController.dart';
 import 'package:finanzas_verdes/main.dart';
@@ -8,6 +9,7 @@ import 'package:finanzas_verdes/models/api/clientApi.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/utils/WidgetsApp.dart';
 import 'package:finanzas_verdes/utils/utils.dart';
+import 'package:finanzas_verdes/utils/pegadoImagenEditor.dart';
 import 'package:finanzas_verdes/views/asesor/client/activo/takePhotoActivo.dart';
 import 'package:finanzas_verdes/views/asesor/client/activo/viewGaleriaImagesActivo.dart';
 import 'package:finanzas_verdes/views/asesor/client/viewOneImageAsesorCliente.dart';
@@ -30,6 +32,7 @@ class Editactivoasesor extends StatefulWidget {
 class _EditactivoasesorState extends State<Editactivoasesor> {
 
   final _formKey = GlobalKey<FormState>();
+  final _registroRevision = RegistroRevision();
 
   // CAMPOS MIPYME
   final nombreCtrl = TextEditingController();
@@ -44,6 +47,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
 
   XFile? selectedImage;
   bool uploadingImage = false;
+  bool _soloAdjuntoEnCurso = false;
 
   final clientController = Get.find<ClientController>();
 
@@ -69,6 +73,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
     super.initState();
 
     final activo = clientController.Activo;
+    _registroRevision.capture(activo['revision_registro']);
     final datosActivo = activo['datos'];
     final perfilGuardado = datosActivo is Map ? datosActivo['fve_perfil_uso'] : null;
     _perfilUso = perfilGuardado is Map
@@ -110,7 +115,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
   bool _markChangeAfterFrame = false;
 
   void _markAsChanged() {
-    if (!mounted || loading || uploadingImage ||
+    if (!mounted || loading || (uploadingImage && !_soloAdjuntoEnCurso) ||
         controller.hasUnsavedChanges.value) return;
 
     // Un TextFormField o la ficha FVE pueden avisar durante build.
@@ -121,7 +126,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
       _markChangeAfterFrame = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _markChangeAfterFrame = false;
-        if (!mounted || loading || uploadingImage ||
+        if (!mounted || loading || (uploadingImage && !_soloAdjuntoEnCurso) ||
             controller.hasUnsavedChanges.value) return;
         controller.hasUnsavedChanges.value = true;
       });
@@ -136,7 +141,12 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
     final bool isNewAsset =
         clientController.Activo["id_activo"] == null;
 
-    return Obx(() {
+    return PegadoImagenEditor(
+      activo: _editorActivo,
+      onImagen: _pegarImagen,
+      onError: (mensaje) => Get.snackbar('Error', mensaje,
+          snackPosition: SnackPosition.BOTTOM),
+      child: Obx(() {
       final _ = controller.isDark.value;
       return LayoutBuilder(
         builder: (context, constraints) {
@@ -152,7 +162,9 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
                 hasUnsavedChanges:
                 controller.hasUnsavedChanges.value,
                 loading: loading,
-                onBack: controller.backPage,
+                onBack: () {
+                  if (!uploadingImage) controller.backPage();
+                },
                 onSave: (loading || uploadingImage) ? null : _submit,
               ),
 
@@ -217,7 +229,8 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
           );
         },
       );
-    });
+      }),
+    );
   }
 
   Widget _input(
@@ -308,7 +321,9 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
 
     // Registrar de inmediato el ID para evitar duplicados ante un error
     // posterior de actualizacion, ficha tecnica o carga de fotografia.
+    if (!_editorActivo()) throw StateError('El editor ya no esta activo.');
     clientController.setActivo(Map<String, dynamic>.from(nuevo));
+    _registroRevision.capture(nuevo['revision_registro']);
     return idNuevo;
   }
 
@@ -316,8 +331,9 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
     int idActivo,
     Map<String, dynamic>? datosTecnicosPendientes,
   ) async {
-    await updateActivoApi(
+    final nuevaRevision = await updateActivoApi(
       idActivo: idActivo,
+      revisionRegistro: _registroRevision.requiredValue,
       updatedBy: controller.User['id_usuario'],
       nombre: nombreCtrl.text.trim(),
       tipo: tipoSeleccionado,
@@ -329,6 +345,8 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
       cantidad: int.parse(cantidadCtrl.text.trim()),
       perfilUso: _perfilUso,
     );
+
+    _registroRevision.capture(nuevaRevision);
 
     if (datosTecnicosPendientes != null) {
       await guardarInventarioFveApi(
@@ -376,7 +394,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
       source: ImageSource.gallery,
     );
 
-    if (image != null) {
+    if (image != null && _editorActivo() && !uploadingImage && !loading) {
       setState(() {
         selectedImage = image;
       });
@@ -384,17 +402,38 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
     }
   }
 
-  Future<void> _uploadImage() async {
-    if (selectedImage == null || uploadingImage || loading) {
-      if (selectedImage == null) {
-        Get.snackbar('Falta una fotografia', 'Selecciona una imagen primero.');
-      }
+  bool _editorActivo() => mounted &&
+      controller.page.value == AsesorRoutes.editActivo;
+
+  Future<void> _pegarImagen(XFile imagen) async {
+    if (!_editorActivo()) return;
+    if (loading || uploadingImage || analyzingWithAI || _buscandoReferencias) {
+      Get.snackbar('Error', 'Espera a que termine la operacion actual.');
+      return;
+    }
+    if (selectedImage != null) {
+      Get.snackbar('Error', 'Sube o quita primero la imagen seleccionada.');
+      return;
+    }
+    setState(() => selectedImage = imagen);
+    // En un activo existente, adjuntar una captura no guarda por sorpresa
+    // los otros campos que el asesor esta editando.
+    await _uploadImage(soloAdjunto: true);
+  }
+
+  Future<void> _uploadImage({bool soloAdjunto = false}) async {
+    if (uploadingImage || loading || analyzingWithAI || _buscandoReferencias) return;
+    final imagen = selectedImage;
+    if (imagen == null) {
+      Get.snackbar('Falta una fotografia', 'Selecciona una imagen primero.');
       return;
     }
 
-    // En un activo nuevo, la imagen necesita un registro al cual vincularse.
-    // Validamos los dos campos obligatorios sin abrir un formulario previo.
-    if (!_formKey.currentState!.validate()) {
+    final existente = int.tryParse('${clientController.Activo['id_activo'] ?? ''}');
+    final guardarDatos = !soloAdjunto || existente == null || existente <= 0;
+    // Un activo nuevo conserva los requisitos del flujo de carga existente.
+    if (guardarDatos && !(_formKey.currentState?.validate() ?? false)) {
+      controller.hasUnsavedChanges.value = true;
       Get.snackbar(
         'Datos obligatorios',
         'Completa nombre, tipo y cantidad antes de subir la fotografia.',
@@ -405,36 +444,55 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
     final datosPendientes = _datosTecnicosFve == null
         ? null
         : Map<String, dynamic>.from(_datosTecnicosFve!);
+    final creadoPor = controller.User['id_usuario'];
 
-    setState(() => uploadingImage = true);
+    setState(() {
+      uploadingImage = true;
+      _soloAdjuntoEnCurso = !guardarDatos;
+    });
     String etapa = 'crear el activo';
     try {
-      final idActivo = await _asegurarActivoCreado();
-      etapa = 'guardar los datos del activo';
-      // Guarda los datos escritos en esta unica pantalla antes de adjuntar.
-      await _guardarDatosDelActivo(idActivo, datosPendientes);
+      final idActivo = guardarDatos ? await _asegurarActivoCreado() : existente!;
+      bool sigueActivo() => _editorActivo() &&
+          '${clientController.Activo['id_activo']}' == '$idActivo';
+      if (!sigueActivo()) return;
+      if (guardarDatos) {
+        etapa = 'guardar los datos del activo';
+        await _guardarDatosDelActivo(idActivo, datosPendientes);
+        if (!sigueActivo()) return;
+      }
       etapa = 'subir la fotografia';
       await uploadImagenActivoApi(
         idActivo: idActivo,
-        createdBy: controller.User['id_usuario'],
-        image: selectedImage!,
+        createdBy: creadoPor,
+        image: imagen,
       );
+      if (!sigueActivo()) return;
+      // La subida ya se confirmo; un fallo posterior de refresco no debe
+      // dejar la misma foto disponible para duplicar la carga.
+      setState(() => selectedImage = null);
 
       etapa = 'actualizar la galeria';
-      clientController.setActivo(await getActivoApi(idActivo: idActivo));
+      final actualizado = await getActivoApi(idActivo: idActivo);
+      if (!sigueActivo()) return;
+      clientController.setActivo(actualizado);
       await clientController.refreshClient();
-      if (!mounted) return;
-      setState(() => selectedImage = null);
-      controller.hasUnsavedChanges.value = false;
+      if (!sigueActivo()) return;
+      if (guardarDatos) controller.hasUnsavedChanges.value = false;
       Get.snackbar('OK', 'Fotografia subida correctamente.');
     } catch (e) {
+      if (!_editorActivo()) return;
+      if (selectedImage != null) controller.hasUnsavedChanges.value = true;
       Get.snackbar(
         'No fue posible subir la fotografia',
         'Fallo en $etapa. $e',
         snackPosition: SnackPosition.BOTTOM,
       );
     } finally {
-      if (mounted) setState(() => uploadingImage = false);
+      if (mounted) setState(() {
+        uploadingImage = false;
+        _soloAdjuntoEnCurso = false;
+      });
     }
   }
 
@@ -446,7 +504,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
         source: ImageSource.gallery,
       );
 
-      if (image != null) {
+      if (image != null && _editorActivo() && !uploadingImage && !loading) {
         setState(() {
           selectedImage = image;
         });
@@ -461,7 +519,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
         ),
       );
 
-      if (image != null) {
+      if (image != null && _editorActivo() && !uploadingImage && !loading) {
         setState(() {
           selectedImage = image;
         });
@@ -619,6 +677,8 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
             tipo: tipoSeleccionado ?? '',
             nombre: nombreCtrl.text,
             perfilUsoInicial: _perfilUso,
+            historialUso: clientController.Activo['datos'] is Map
+                ? clientController.Activo['datos']['fve_historial_perfil_uso'] : null,
             horarioEmpresa: clientController.Client['mipyme']?['horario_operacion'],
             onPerfilUsoChanged: (v) {
               _perfilUso = v;
@@ -726,11 +786,11 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
         DropdownButtonFormField<String>(
           initialValue: tipoSeleccionado,
           isExpanded: true,
-          items: Global.tiposActivo.map((tipo) {
+          items: Global.opcionesEdicionActivo(tipoSeleccionado, nombreCtrl.text).map((tipo) {
             return DropdownMenuItem<String>(
               value: tipo,
               child: Text(
-                tipo,
+                Global.etiquetaTipoActivo(tipo, nombreCtrl.text),
                 overflow: TextOverflow.ellipsis,
               ),
             );
@@ -885,10 +945,12 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
 
   Future<void> _buscarReferencias() async {
     final id = int.tryParse('${clientController.Activo['id_activo'] ?? ''}');
-    if (id == null || _buscandoReferencias) return;
+    if (id == null || _buscandoReferencias || uploadingImage || loading) return;
     setState(() => _buscandoReferencias = true);
     try {
-      final r = await investigarReferenciasActivoIA(id);
+      final r = await investigarReferenciasActivoIA(id, revisionRegistro: _registroRevision.requiredValue);
+      if (!_editorActivo()) return;
+      if (r['guardado'] == true) _registroRevision.capture(r['revision_registro']);
       await _cargarEstadoReferencias();
       if (!mounted) return;
       setState(() {
@@ -1043,7 +1105,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
         ],
         if (puedeBuscar) ...[
           const SizedBox(height: 12),
-          OutlinedButton.icon(onPressed: _buscandoReferencias ? null : _buscarReferencias,
+          OutlinedButton.icon(onPressed: (_buscandoReferencias || uploadingImage || loading) ? null : _buscarReferencias,
             icon: _buscandoReferencias
               ? const SizedBox(width: 16,height: 16,child:CircularProgressIndicator(strokeWidth:2))
               : const Icon(Icons.travel_explore_outlined),
@@ -1196,7 +1258,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
             alignment: Alignment.centerRight,
             child: ElevatedButton.icon(
               onPressed:
-              canAnalyze && !analyzingWithAI
+              canAnalyze && !analyzingWithAI && !uploadingImage && !loading
                   ? _analyzeAsset
                   : null,
               icon: analyzingWithAI
@@ -1353,6 +1415,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
   }
 
   Future<void> _analyzeAsset() async {
+    if (loading || uploadingImage || analyzingWithAI || _buscandoReferencias) return;
     final idAsset =
     clientController.Activo["id_activo"];
 
@@ -1374,6 +1437,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
 
     try {
       await analizarActivoApi(
+        revisionRegistro: _registroRevision.requiredValue,
         idActivo: idAsset,
       );
 
@@ -1409,6 +1473,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
 
   void _synchronizeAssetForm() {
     final asset = clientController.Activo;
+    _registroRevision.capture(asset['revision_registro']);
     final datosActivo = asset['datos'];
     final perfilGuardado = datosActivo is Map ? datosActivo['fve_perfil_uso'] : null;
     _perfilUso = perfilGuardado is Map
@@ -1738,7 +1803,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
             ),
           ),
           OutlinedButton(
-            onPressed: confirmDeleteActivo,
+            onPressed: uploadingImage ? null : confirmDeleteActivo,
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.red,
               side: BorderSide(

@@ -7,7 +7,7 @@ import 'package:finanzas_verdes/main.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
 Future<Map<String, dynamic>?> createPlanTrabajoApi({
@@ -101,6 +101,7 @@ Future<Map<String, dynamic>?> createPlanTrabajoApi({
 
 Future<Map<String, dynamic>?> editPlanTrabajoApi({
   required int idPlanTrabajo,
+  required String revisionRegistro,
   required String nombrePlanTrabajo,
   String? descripcion,
   String? fechaFin,
@@ -122,6 +123,7 @@ Future<Map<String, dynamic>?> editPlanTrabajoApi({
         'descripcion': descripcion,
         'fecha_fin': fechaFin,
         'updated_by': updatedBy,
+        'revision_registro': revisionRegistro,
         'tareas': tareas,
       }),
     );
@@ -151,7 +153,7 @@ Future<Map<String, dynamic>?> editPlanTrabajoApi({
     }
 
     // ✅ ERRORES CONTROLADOS
-    if (response.statusCode == 400 || response.statusCode == 404) {
+    if (response.statusCode == 400 || response.statusCode == 404 || response.statusCode == 409) {
       Get.snackbar(
         "Error",
         data["error"] ?? "No se pudo editar el plan",
@@ -181,6 +183,7 @@ Future<Map<String, dynamic>?> editPlanTrabajoApi({
 
 Future<Map> toggleTareaApi({
   required int idTarea,
+  required String revisionRegistro,
   required int updatedBy,
 }) async {
   final uri = Uri.parse('${Global.baseUrl}plantrabajo/tarea/$idTarea/toggle');
@@ -193,7 +196,7 @@ Future<Map> toggleTareaApi({
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
       },
-      body: jsonEncode({"updated_by": updatedBy}),
+      body: jsonEncode({"updated_by": updatedBy, "revision_registro": revisionRegistro}),
     );
 
     final data = jsonDecode(response.body);
@@ -210,7 +213,7 @@ Future<Map> toggleTareaApi({
     }
 
     // ✅ ERROR CONTROLADO
-    if (response.statusCode == 400 || response.statusCode == 404) {
+    if (response.statusCode == 400 || response.statusCode == 404 || response.statusCode == 409) {
       Get.snackbar(
         "Error",
         data["error"] ?? "No se pudo actualizar la tarea",

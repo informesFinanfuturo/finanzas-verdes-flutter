@@ -30,7 +30,7 @@ class _NewactivoasesorState extends State<Newactivoasesor> {
 
   // ✅ CAMPOS MIPYME
   final nombreCtrl = TextEditingController();
-  String tipoSeleccionado = "Neveras";
+  String tipoSeleccionado = Global.tiposActivo.first;
   final descripcionCtrl = TextEditingController();
   final marcaCtrl = TextEditingController();
   final modeloCtrl = TextEditingController();
@@ -108,10 +108,11 @@ class _NewactivoasesorState extends State<Newactivoasesor> {
                             Text("Tipo de activo"),
                             DropdownButtonFormField<String>(
                               value: tipoSeleccionado,
+                              isExpanded: true,
                               items: Global.tiposActivo.map((tipo) {
                                 return DropdownMenuItem(
                                   value: tipo,
-                                  child: Text(tipo),
+                                  child: Text(tipo, overflow: TextOverflow.ellipsis),
                                 );
                               }).toList(),
 

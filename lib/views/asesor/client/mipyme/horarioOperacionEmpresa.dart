@@ -39,6 +39,7 @@ class _HorarioOperacionEmpresaState extends State<HorarioOperacionEmpresa> {
 
   final Map<String, Map<String, String>> _dias = {};
   final Set<String> _personalizados = {};
+  bool _confirmado = false;
   String _inicioGeneral = '08:00';
   String _finGeneral = '18:00';
 
@@ -46,18 +47,13 @@ class _HorarioOperacionEmpresaState extends State<HorarioOperacionEmpresa> {
   void initState() {
     super.initState();
     _cargar(widget.inicial);
-    // Un registro nuevo debe guardar el horario predeterminado incluso si
-    // la persona no toca los controles de esta seccion.
-    if (widget.inicial == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _emitir();
-      });
-    }
+    // Un horario sugerido no constituye informacion declarada.
   }
 
   void _cargar(Map<String, dynamic>? data) {
     _dias.clear();
     _personalizados.clear();
+    _confirmado = data?['confirmado'] == true;
     _inicioGeneral = '08:00';
     _finGeneral = '18:00';
     final raw = data?['dias'];
@@ -122,6 +118,7 @@ class _HorarioOperacionEmpresaState extends State<HorarioOperacionEmpresa> {
         ? null
         : {
             'version': 1,
+            'confirmado': _confirmado,
             'dias': Map<String, dynamic>.fromEntries(
               _dias.entries.map(
                 (e) => MapEntry(e.key, Map<String, String>.from(e.value)),
@@ -157,6 +154,7 @@ class _HorarioOperacionEmpresaState extends State<HorarioOperacionEmpresa> {
     if (!mounted || elegido == null) return;
     final nuevoValor = _formato(elegido);
     setState(() {
+      _confirmado = false;
       if (dia == null) {
         if (campo == 'inicio') {
           _inicioGeneral = nuevoValor;
@@ -178,6 +176,7 @@ class _HorarioOperacionEmpresaState extends State<HorarioOperacionEmpresa> {
 
   void _cambiarDia(String dia, bool seleccionado) {
     setState(() {
+      _confirmado = false;
       if (seleccionado) {
         _dias[dia] = {'inicio': _inicioGeneral, 'fin': _finGeneral};
       } else {
@@ -190,6 +189,7 @@ class _HorarioOperacionEmpresaState extends State<HorarioOperacionEmpresa> {
 
   void _cambiarPersonalizacion(String dia, bool personalizada) {
     setState(() {
+      _confirmado = false;
       if (personalizada) {
         _personalizados.add(dia);
       } else {
@@ -304,10 +304,16 @@ class _HorarioOperacionEmpresaState extends State<HorarioOperacionEmpresa> {
                       ),
                 ],
               ),
+            if (_dias.isNotEmpty) CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Confirmo el horario de atención del establecimiento'),
+              value: _confirmado,
+              onChanged: (v) { setState(() => _confirmado = v == true); _emitir(); },
+            ),
             const SizedBox(height: 8),
             const Text('Si la hora de cierre es igual o anterior a la apertura, '
                 'se interpreta que el turno termina al día siguiente. '
-                'Un horario no equivale automáticamente a horas de consumo.',
+                'Revisa los horarios antes de guardar.',
                 style: TextStyle(fontSize: 12, color: Colors.grey)),
           ],
         ),

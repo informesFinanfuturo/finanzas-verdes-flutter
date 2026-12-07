@@ -10,23 +10,29 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
 Future<int> createConsumoApi({
   required String tipo,
   required int idMipyme,
   required int createdBy,
+  void Function(Object?)? onRevision,
 
   String? proveedor,
   String? periodo_inicio,
   String? periodo_fin,
   double? valor,
+  num? costoUnitario,
+  bool? facturaPendiente,
+  num? valorMensualDeclarado,
+  num? porcentajePago,
+  List<String?>? mesesAnteriores,
 
   // ✅ NUEVO
-  int? consumoActual,
-  int? consumoPromedio,
-  List<int>? consumoAnteriores,
+  num? consumoActual,
+  num? consumoPromedio,
+  List<num>? consumoAnteriores,
 
   String? unidad,
   String? observaciones,
@@ -54,6 +60,11 @@ Future<int> createConsumoApi({
         if (periodo_inicio != null) 'periodo_inicio': periodo_inicio,
         if (periodo_fin != null) 'periodo_fin': periodo_fin,
         if (valor != null) 'valor': valor,
+        if (costoUnitario != null) 'costo_unitario': costoUnitario,
+        if (facturaPendiente != null) 'factura_pendiente': facturaPendiente,
+        if (valorMensualDeclarado != null) 'valor_mensual_declarado': valorMensualDeclarado,
+        if (mesesAnteriores != null) 'meses_anteriores': mesesAnteriores,
+        if (porcentajePago != null) 'porcentaje_pago': porcentajePago,
 
         /// ✅ NUEVO CONSUMO JSON
         if (consumoActual != null) 'consumo_actual': consumoActual,
@@ -69,6 +80,8 @@ Future<int> createConsumoApi({
 
     /// ✅ ÉXITO
     if (response.statusCode == 201) {
+      final record = data["consumo"];
+      onRevision?.call(record is Map ? record["revision_registro"] : null);
       return data["id_consumo"];
     }
 
@@ -102,16 +115,23 @@ Future<int> createConsumoApi({
 Future<void> updateConsumoApi({
   required int idConsumo,
   required int updatedBy,
+  required String revisionRegistro,
 
   String? tipo,
   String? proveedor,
   String? periodo_inicio,
   String? periodo_fin,
   double? valor,
+  num? costoUnitario,
+  bool? facturaPendiente,
+  num? valorMensualDeclarado,
+  num? porcentajePago,
+  bool actualizarPorcentajePago = false,
+  List<String?>? mesesAnteriores,
 
-  int? consumoActual,
-  int? consumoPromedio,
-  List<int>? consumoAnteriores,
+  num? consumoActual,
+  num? consumoPromedio,
+  List<num>? consumoAnteriores,
 
   String? unidad,
   String? observaciones,
@@ -134,6 +154,11 @@ Future<void> updateConsumoApi({
         'periodo_inicio': periodo_inicio,
         'periodo_fin': periodo_fin,
         'valor': valor,
+        'costo_unitario': costoUnitario,
+        if (facturaPendiente != null) 'factura_pendiente': facturaPendiente,
+        if (valorMensualDeclarado != null) 'valor_mensual_declarado': valorMensualDeclarado,
+        if (mesesAnteriores != null) 'meses_anteriores': mesesAnteriores,
+        if (actualizarPorcentajePago) 'porcentaje_pago': porcentajePago,
 
         'consumo_actual': consumoActual,
         'consumo_promedio': consumoPromedio,
@@ -141,9 +166,10 @@ Future<void> updateConsumoApi({
 
         'unidad': unidad,
         'observaciones': observaciones,
-        'estado': estado,
+        if (estado != null) 'estado': estado,
 
         'updated_by': updatedBy,
+        'revision_registro': revisionRegistro,
       }),
     );
 
@@ -166,7 +192,7 @@ Future<void> updateConsumoApi({
     /// ✅ AUTH
     if (response.statusCode == 401) {
       controller.logOut();
-      return;
+      throw Exception("Sesión expirada");
     }
 
     /// ✅ ERROR IA (si lo usas aquí también)
@@ -177,10 +203,15 @@ Future<void> updateConsumoApi({
         backgroundColor: Colors.red,
         colorText: Colors.white,
       );
-      return;
+      throw Exception(data['ai_error']?['message_user'] ?? data['error'] ?? 'Error al actualizar consumo');
     }
 
     /// ✅ ERRORES NORMALES
+    if (response.statusCode == 409) {
+      final conflict = jsonDecode(response.body);
+      throw Exception(conflict['error'] ?? 'El registro cambió. No se guardaron los cambios.');
+    }
+
     if (response.statusCode == 400 || response.statusCode == 404) {
       throw Exception(data['error'] ?? 'Error al actualizar consumo');
     }
@@ -280,7 +311,7 @@ Future<void> uploadImagenConsumoApi({
       ),
     );
 
-    final response = await request.send();
+    final response = await http.sendSession(request);
 
     if (response.statusCode == 201) {
       print("Imagen subida ✅");
@@ -397,6 +428,7 @@ Future<void> deleteImagenConsumoApi({
 
 Future<void> analizarConsumoApi({
   required int idConsumo,
+  required String revisionRegistro,
 }) async {
 
   final uri = Uri.parse('${Global.baseUrl}consumo/analizar/$idConsumo');
@@ -410,6 +442,7 @@ Future<void> analizarConsumoApi({
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
       },
+      body: jsonEncode({'revision_registro': revisionRegistro}),
     );
 
     hideLoadingDialog();
@@ -433,7 +466,7 @@ Future<void> analizarConsumoApi({
     /// ✅ AUTH
     if (response.statusCode == 401) {
       controller.logOut();
-      return;
+      throw Exception("Sesión expirada");
     }
 
     /// ✅ ERROR ESPECÍFICO DE IA 🔥
@@ -451,11 +484,11 @@ Future<void> analizarConsumoApi({
         duration: const Duration(seconds: 4),
       );
 
-      return;
+      throw Exception(mensaje);
     }
 
     /// ✅ ERRORES DE BACKEND NORMALES
-    if (response.statusCode == 400 || response.statusCode == 404) {
+    if (response.statusCode == 409 || response.statusCode == 400 || response.statusCode == 404) {
       throw Exception(data['error'] ?? 'Error al analizar consumo');
     }
 
@@ -608,7 +641,7 @@ Future<void> uploadDocumentoConsumoApi({
     }
 
     final response =
-    await request.send();
+    await http.sendSession(request);
 
     if (response.statusCode == 201) {
 

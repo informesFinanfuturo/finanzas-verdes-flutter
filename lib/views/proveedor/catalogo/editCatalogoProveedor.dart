@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/views/shared/catalog_product_photo.dart';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
@@ -214,6 +215,12 @@ class _EditcatalogoproveedorState extends State<Editcatalogoproveedor> {
                       ],
                     ),
                   ),
+                ),
+                const SizedBox(height: 10),
+                CatalogProductPhoto(
+                  idItem: proveedorController.Item['id_item'],
+                  nombre: '${proveedorController.Item['nombre'] ?? 'Producto'}',
+                  revision: '${proveedorController.Item['imagenes']}', height: 160,
                 ),
                 SizedBox(height: 10,),
                 Container(
@@ -598,7 +605,10 @@ class _EditcatalogoproveedorState extends State<Editcatalogoproveedor> {
   }
 
   Map<String, dynamic> buildEspecificaciones() {
-    final Map<String, dynamic> specs = {};
+    final anteriores = proveedorController.Item['especificaciones'];
+    final Map<String, dynamic> specs =
+        selectedTipoItem == proveedorController.Item['tipo_item'] && anteriores is Map
+            ? Map<String, dynamic>.from(anteriores) : <String, dynamic>{};
 
     final config = Global.itemConfig
         .firstWhere((e) => e["tipo_item"] == selectedTipoItem);
@@ -606,6 +616,7 @@ class _EditcatalogoproveedorState extends State<Editcatalogoproveedor> {
     for (var campo in config["campos"]) {
       final key = campo["key"];
       final type = campo["type"];
+      specs.remove(key);
 
       final controller = controllersDinamicos[key];
 

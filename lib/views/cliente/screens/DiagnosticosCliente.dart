@@ -338,6 +338,14 @@ class _DiagnosticosclienteState extends State<Diagnosticoscliente> {
           height: 18,
         ),
 
+        if (_map(metricas['publicacion_ra05'])['recursos_pendientes'] is List && (_map(metricas['publicacion_ra05'])['recursos_pendientes'] as List).isNotEmpty) ...[
+          for (final r in (_map(metricas['publicacion_ra05'])['recursos_pendientes'] as List))
+            Text('${r=='energia'?'Energía':'Agua'}: Ahorro estimado pendiente de validación técnica.',style:TextStyle(color:Global.textSecondary,fontWeight:FontWeight.w600)),
+          for (final r in ['energia','agua'])
+            if (_map(_map(resumen['ra07_por_recurso'])[r])['estado']=='calculado')
+              Text('Ahorro mensual estimado de ${r=='energia'?'energía':'agua'}: ${_currency(_map(_map(resumen['ra07_por_recurso'])[r])['ahorro_cop_mes'])}',style:TextStyle(color:Global.text)),
+          const SizedBox(height:12),
+        ],
         _metricsSection(
           resumen,
           activos.length,

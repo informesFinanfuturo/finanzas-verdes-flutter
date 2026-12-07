@@ -6,6 +6,7 @@ import 'package:finanzas_verdes/controllers/ClientController.dart';
 import 'package:finanzas_verdes/main.dart';
 import 'package:finanzas_verdes/models/api/clientApi.dart';
 import 'package:finanzas_verdes/views/asesor/client/mipyme/horarioOperacionEmpresa.dart';
+import 'package:finanzas_verdes/views/asesor/client/mipyme/trayectoriaEmpresa.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/models/api/servicesApi.dart';
 import 'package:finanzas_verdes/utils/WidgetsApp.dart';
@@ -56,6 +57,7 @@ class _NewclientwithmipymeasesorState extends State<Newclientwithmipymeasesor> {
   final ciiuDisplayCtrl = TextEditingController();
   String? _sectorEconomicoSeleccionado;
   Map<String, dynamic>? _horarioOperacion;
+  final _trayectoriaKey = GlobalKey<TrayectoriaEmpresaEditorState>();
   // FVE_FIX_CIIU_BARRIO_CREATE_20261113
   String tipoPersona = 'Natural';
 
@@ -273,6 +275,7 @@ class _NewclientwithmipymeasesorState extends State<Newclientwithmipymeasesor> {
             ? null
             : (selectedEstrato == 0 ? 'Comercial' : 'Residencial'),
         horarioOperacion: _horarioOperacion,
+        trayectoriaEmpresarial: _trayectoriaKey.currentState!.captura(),
         tipo_empresa: selectedTipoEmpresa,
         tipo_persona: tipoPersona,
 
@@ -550,6 +553,12 @@ class _NewclientwithmipymeasesorState extends State<Newclientwithmipymeasesor> {
           const SizedBox(height: 16),
           HorarioOperacionEmpresa(
             onChanged: (v) => _horarioOperacion = v,
+          ),
+          const SizedBox(height: 16),
+
+          TrayectoriaEmpresaEditor(
+            key: _trayectoriaKey,
+            habilitado: !loading,
           ),
           const SizedBox(height: 16),
 
@@ -997,20 +1006,20 @@ class _NewclientwithmipymeasesorState extends State<Newclientwithmipymeasesor> {
                         top: Radius.circular(24),
                       ),
 
-                      // Cristal oscuro / acrílico claro.
+                      // Degradado opaco oscuro / claro.
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: isDark
                             ? [
-                                const Color(0xFF153240).withOpacity(0.88),
-                                const Color(0xFF071C29).withOpacity(0.82),
-                                const Color(0xFF0A2431).withOpacity(0.90),
+                                const Color(0xFF153240),
+                                const Color(0xFF071C29),
+                                const Color(0xFF0A2431),
                               ]
                             : [
-                                Colors.white.withOpacity(0.96),
-                                const Color(0xFFF5F8FA).withOpacity(0.92),
-                                const Color(0xFFE7EFF3).withOpacity(0.94),
+                                Colors.white,
+                                const Color(0xFFF5F8FA),
+                                const Color(0xFFE7EFF3),
                               ],
                       ),
 

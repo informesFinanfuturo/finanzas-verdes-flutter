@@ -5,6 +5,7 @@ import 'package:finanzas_verdes/models/api/loginApi.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:finanzas_verdes/services/session_manager.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class ChangeRequiredPassword
@@ -135,37 +136,41 @@ class _ChangeRequiredPasswordState
     });
 
     try {
-      await changeOwnPasswordApi(
-        currentPassword:
-        currentPasswordController.text,
-        newPassword:
-        newPasswordController.text,
-      );
+      await fvSession.authTransition(() async {
+        final stored = GetStorage().read('token');
+        if (!fvSession.checkTab(stored is String ? stored : null)) throw const SessionFailure('La sesión de esta pestaña cambió.');
+        await changeOwnPasswordApi(
+          currentPassword:
+          currentPasswordController.text,
+          newPassword:
+          newPasswordController.text,
+        );
 
-      final box = GetStorage();
+        fvSession.publishTabToken(null);
+        fvSession.end();
+        final box = GetStorage();
 
-      await box.remove('token');
-      await box.remove('user');
-      await box.remove(
-        'must_change_password',
-      );
+        await box.remove('token');
+        await box.remove('user');
+        await box.remove(
+          'must_change_password',
+        );
 
-      controller.setUser({});
+        controller.setUser({});
 
-      Get.offAllNamed(
-        Routes.login,
-      );
+        Get.offAllNamed(
+          Routes.login,
+        );
 
-      Get.snackbar(
-        'Contraseña actualizada',
-        'Inicia sesión con tu nueva contraseña',
-        colorText: Colors.white,
-        backgroundColor: Colors.green,
-        snackPosition:
-        SnackPosition.BOTTOM,
-        margin:
-        const EdgeInsets.all(16),
-      );
+        Get.snackbar(
+          'Contraseña actualizada',
+          'Inicia sesión con tu nueva contraseña',
+          colorText: Colors.white,
+          backgroundColor: Colors.green,
+          snackPosition: SnackPosition.BOTTOM,
+          margin: EdgeInsets.all(16),
+        );
+      });
     } catch (error) {
       final message = error
           .toString()

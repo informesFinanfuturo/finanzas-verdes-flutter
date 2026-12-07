@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/views/shared/catalog_product_photo.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/models/api/diagnosticoApi.dart';
 import 'package:flutter/material.dart';
@@ -302,7 +303,7 @@ class _SelectorAlternativaDialogState
             ? size.height * .94
             : size.height * .86,
         decoration: BoxDecoration(
-          color: Global.absolute.withOpacity(0.9),
+          color: Global.absolute,
           borderRadius:
           BorderRadius.circular(
             isMobile ? 20 : 24,
@@ -1045,39 +1046,11 @@ class _SelectorAlternativaDialogState
             crossAxisAlignment:
             CrossAxisAlignment.start,
             children: [
+              CatalogProductPhoto(idItem: alternativa['id_item'], nombre: '${alternativa['nombre'] ?? 'Producto'}', height: 135),
+              const SizedBox(height: 12),
               Row(
-                crossAxisAlignment:
-                CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 39,
-                    height: 39,
-                    decoration:
-                    BoxDecoration(
-                      color:
-                      Global.primary
-                          .withOpacity(
-                        .11,
-                      ),
-                      borderRadius:
-                      BorderRadius
-                          .circular(
-                        11,
-                      ),
-                    ),
-                    child: Icon(
-                      Icons
-                          .inventory_2_outlined,
-                      color:
-                      Global.primary,
-                      size: 20,
-                    ),
-                  ),
-
-                  const SizedBox(
-                    width: 10,
-                  ),
-
                   Expanded(
                     child: Text(
                       alternativa[

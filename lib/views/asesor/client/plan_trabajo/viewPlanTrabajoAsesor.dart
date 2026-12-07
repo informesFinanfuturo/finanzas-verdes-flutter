@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:finanzas_verdes/services/registro_revision.dart';
 
 import 'package:finanzas_verdes/app/routes/subrutes/adminRoutes.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/asesorRoutes.dart';
@@ -32,6 +33,7 @@ class Viewplantrabajoasesor extends StatefulWidget {
 class _ViewplantrabajoasesorState extends State<Viewplantrabajoasesor> {
 
   ClientController clientController = Get.find();
+  bool _toggling = false;
 
   @override
   Widget build(BuildContext context) {
@@ -191,6 +193,7 @@ class _ViewplantrabajoasesorState extends State<Viewplantrabajoasesor> {
             children: clientController.PlanTrabajo["tareas"].map<Widget>((t) {
 
               final isDone = t["estado"] == "completada";
+              final revision = RegistroRevision()..capture(clientController.PlanTrabajo["revision_registro"]);
 
               return Container(
                 margin: EdgeInsets.symmetric(vertical: 5),
@@ -203,9 +206,20 @@ class _ViewplantrabajoasesorState extends State<Viewplantrabajoasesor> {
                   children: [
                     Checkbox(
                       value: isDone,
-                      onChanged: (v) async {
-                        clientController.setPlanTrabajo(await toggleTareaApi(idTarea: t["id_tarea"], updatedBy: controller.User["id_usuario"]));
-                        clientController.refreshClient();
+                      onChanged: _toggling ? null : (v) async {
+                        if (_toggling) return;
+                        setState(() => _toggling = true);
+                        try {
+                          final plan = await toggleTareaApi(idTarea: t["id_tarea"],
+                            updatedBy: controller.User["id_usuario"], revisionRegistro: revision.requiredValue);
+                          if (!mounted || plan.isEmpty) return;
+                          clientController.setPlanTrabajo(plan);
+                          await clientController.refreshClient();
+                        } catch (e) {
+                          if (mounted) Get.snackbar('Error', e.toString(), snackPosition: SnackPosition.BOTTOM);
+                        } finally {
+                          if (mounted) setState(() => _toggling = false);
+                        }
                       },
                     ),
 

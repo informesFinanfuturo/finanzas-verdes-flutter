@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/views/shared/catalog_product_photo.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/adminRoutes.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/asesorRoutes.dart';
@@ -97,7 +98,6 @@ class _CatalogoproveedorState extends State<Catalogoproveedor> {
                     /// ✅ LISTA DE ITEMS
 
                     ...proveedorController.Catalogo.map<Widget>((item) {
-                      final imagenes = item["imagenes"] ?? [];
 
                       return Container(
                         width: constraints.maxWidth > 1000
@@ -130,50 +130,9 @@ class _CatalogoproveedorState extends State<Catalogoproveedor> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
 
-                              /// ✅ GALERÍA IMÁGENES (tipo revista)
-                              SizedBox(
-                                height: 170,
-                                child: imagenes.isEmpty
-                                    ? Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.vertical(
-                                      top: Radius.circular(15),
-                                    ),
-                                    color: Global.absolute,
-                                  ),
-                                  child: Center(
-                                    child: Icon(
-                                      Icons.image,
-                                      size: 40,
-                                      color: Global.textSecondary,
-                                    ),
-                                  ),
-                                )
-                                    : ListView.builder(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: imagenes.length,
-                                  itemBuilder: (context, index) {
-                                    final img = imagenes[index];
-                                    final url = Utils.buildUrl(img);
-
-                                    return Padding(
-                                      padding: EdgeInsets.only(
-                                        right: 5,
-                                        left: index == 0 ? 5 : 0,
-                                      ),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(10),
-                                        child: Image.network(
-                                          url,
-                  headers: Utils.imageHeaders,
-                                          width: 160,
-                                          height: 170,
-                                          fit: BoxFit.cover,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
+                              Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: CatalogProductPhoto(idItem: item['id_item'], nombre: '${item['nombre'] ?? 'Producto'}', height: 170),
                               ),
 
                               /// ✅ CONTENIDO

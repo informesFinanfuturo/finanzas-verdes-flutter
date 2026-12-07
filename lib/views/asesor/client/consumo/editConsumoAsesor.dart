@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/services/registro_revision.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/adminRoutes.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/asesorRoutes.dart';
@@ -13,6 +14,7 @@ import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/utils/WidgetsApp.dart';
 import 'package:finanzas_verdes/utils/currency_formatter.dart';
 import 'package:finanzas_verdes/utils/utils.dart';
+import 'package:finanzas_verdes/utils/pegadoImagenEditor.dart';
 import 'package:finanzas_verdes/views/asesor/client/consumo/takePhotoConsumo.dart';
 import 'package:finanzas_verdes/views/asesor/client/consumo/viewGaleriaImagesConsumo.dart';
 import 'package:finanzas_verdes/views/asesor/client/viewOneImageAsesorCliente.dart';
@@ -23,7 +25,10 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:intl/intl.dart';
+import 'adjuntoFactura.dart';
+import '../fve/visorPdfFveNativo.dart'
+    if (dart.library.js_interop) '../fve/visorPdfFveWeb.dart';
 
 class Editconsumoasesor extends StatefulWidget {
   const Editconsumoasesor({super.key});
@@ -35,13 +40,37 @@ class Editconsumoasesor extends StatefulWidget {
 class _EditconsumoasesorState extends State<Editconsumoasesor> {
 
   final _formKey = GlobalKey<FormState>();
+  final _registroRevision = RegistroRevision();
 
   final tipoCtrl = TextEditingController();
   final proveedorCtrl = TextEditingController();
   final valorCtrl = TextEditingController();
+  final tarifaCtrl = TextEditingController();
+  final porcentajePagoCtrl = TextEditingController();
+  final declaradoCtrl = TextEditingController();
+  bool facturaPendiente = false;
+  bool eraPendiente = false;
+  bool get servicioVerde => tipoSeleccionado == 'Agua' || tipoSeleccionado == 'Energía';
+  double? _decimal(String texto) => double.tryParse(texto.trim().replaceAll(',', '.'));
+  String _cop(dynamic valor) {
+    final n=num.tryParse('$valor');
+    if(n==null)return '';
+    final f=NumberFormat.decimalPattern('es_CO')..maximumFractionDigits=6;
+    return f.format(n);
+  }
+  double? _parseCop(String texto)=>double.tryParse(texto.replaceAll('.', '').replaceAll(',', '.'));
+  String _formatoConsumo(num valor) =>
+      (NumberFormat.decimalPattern('es_CO')..maximumFractionDigits = 0).format(valor);
+
+  double? _promedioHistorial() {
+    final valores=consumosAnterioresCtrls.map((c)=>_decimal(c.text)).whereType<double>().toList();
+    if(valores.isEmpty || valores.length>6) return null;
+    return valores.reduce((a,b)=>a+b)/valores.length;
+  }
   final consumoActualCtrl = TextEditingController();
   final consumoPromedioCtrl = TextEditingController();
   List<TextEditingController> consumosAnterioresCtrls = [];
+  final List<TextEditingController> mesesAnterioresCtrls = [];
   final unidadCtrl = TextEditingController();
   final periodoInicioCtrl = TextEditingController();
   final periodoFinCtrl = TextEditingController();
@@ -49,6 +78,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
   PlatformFile? selectedDocument;
 
   final Set<int> deletingDocumentIds = <int>{};
+  bool _abriendoDocumento = false;
 
   bool analyzingWithAI = false;
 
@@ -73,6 +103,10 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
     tipoCtrl.dispose();
     proveedorCtrl.dispose();
     valorCtrl.dispose();
+    tarifaCtrl.dispose();
+    porcentajePagoCtrl.dispose();
+    for (final c in mesesAnterioresCtrls) { c.dispose(); }
+    declaradoCtrl.dispose();
     consumoActualCtrl.dispose();
     consumoPromedioCtrl.dispose();
     unidadCtrl.dispose();
@@ -96,11 +130,42 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
     }
   }
 
+  void _actualizarVista() {
+    _markAsChanged();
+    if (mounted) setState(() {});
+  }
+
+  void _cargarHistorial(dynamic consumption) {
+    for (final c in consumosAnterioresCtrls) { c.dispose(); }
+    for (final c in mesesAnterioresCtrls) { c.dispose(); }
+    consumosAnterioresCtrls = [];
+    mesesAnterioresCtrls.clear();
+    if (consumption is! Map || consumption['anteriores'] is! List) return;
+    final valores = consumption['anteriores'] as List;
+    final meses = consumption['meses_anteriores'];
+    for (var i = 0; i < valores.length; i++) {
+      final valor = TextEditingController(text: '${valores[i]}');
+      final mes = TextEditingController(text: meses is List && meses.length == valores.length ? meses[i]?.toString() ?? '' : '');
+      valor.addListener(_actualizarVista);
+      mes.addListener(_actualizarVista);
+      consumosAnterioresCtrls.add(valor);
+      mesesAnterioresCtrls.add(mes);
+    }
+  }
+
+  bool _mesValido(String mes) => RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(mes) && !mes.startsWith('0000');
+  String _mesVisible(String mes) {
+    if (!_mesValido(mes)) return 'Sin mes';
+    const nombres = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+    return '${nombres[int.parse(mes.substring(5))-1]} ${mes.substring(0,4)}';
+  }
+
   @override
   void initState() {
     super.initState();
 
     final invoice = clientController.Consumo;
+    _registroRevision.capture(invoice['revision_registro']);
     final consumption = invoice["consumo"];
 
     tipoSeleccionado =
@@ -109,9 +174,13 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
     proveedorCtrl.text =
         invoice["proveedor"]?.toString() ?? '';
 
-    valorCtrl.text = Utils.formatMiles(
-      invoice["valor"] ?? 0,
-    );
+    valorCtrl.text = invoice["valor"] == null ? '' : _cop(invoice["valor"]);
+    tarifaCtrl.text = invoice["costo_unitario"]?.toString() ?? '';
+    porcentajePagoCtrl.text = consumption is Map ? consumption['porcentaje_pago']?.toString() ?? '100' : '100';
+    eraPendiente = consumption is Map && consumption['factura_pendiente'] == true;
+    facturaPendiente = eraPendiente;
+    declaradoCtrl.text = consumption is Map && consumption['valor_mensual_declarado'] != null
+        ? _cop(consumption['valor_mensual_declarado']) : '';
 
     unidadCtrl.text =
         invoice["unidad"]?.toString() ?? '';
@@ -126,23 +195,10 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
       consumoPromedioCtrl.text =
           consumption["promedio"]?.toString() ?? '';
 
-      if (consumption["anteriores"] is List) {
-        consumosAnterioresCtrls =
-            (consumption["anteriores"] as List)
-                .map((value) {
-              final fieldController =
-              TextEditingController(
-                text: value.toString(),
-              );
 
-              fieldController.addListener(
-                _markAsChanged,
-              );
-
-              return fieldController;
-            }).toList();
-      }
     }
+
+    _cargarHistorial(consumption);
 
     final start = invoice["periodo_inicio"];
     final end = invoice["periodo_fin"];
@@ -172,12 +228,15 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
 
     tipoCtrl.addListener(_markAsChanged);
     proveedorCtrl.addListener(_markAsChanged);
-    valorCtrl.addListener(_markAsChanged);
-    consumoActualCtrl.addListener(_markAsChanged);
-    consumoPromedioCtrl.addListener(_markAsChanged);
-    unidadCtrl.addListener(_markAsChanged);
+    valorCtrl.addListener(_actualizarVista);
+    porcentajePagoCtrl.addListener(_actualizarVista);
+    tarifaCtrl.addListener(_markAsChanged);
+    declaradoCtrl.addListener(_markAsChanged);
+    consumoActualCtrl.addListener(_actualizarVista);
+    consumoPromedioCtrl.addListener(_actualizarVista);
+    unidadCtrl.addListener(_actualizarVista);
     periodoInicioCtrl.addListener(_markAsChanged);
-    periodoFinCtrl.addListener(_markAsChanged);
+    periodoFinCtrl.addListener(_actualizarVista);
     observacionesCtrl.addListener(_markAsChanged);
   }
 
@@ -186,7 +245,12 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
     final bool isNewInvoice =
         clientController.Consumo["id_consumo"] == null;
 
-    return Obx(() {
+    return PegadoImagenEditor(
+      activo: _editorFacturaActivo,
+      onImagen: _pegarImagen,
+      onError: (mensaje) => Get.snackbar('Error', mensaje,
+          snackPosition: SnackPosition.BOTTOM),
+      child: Obx(() {
       final _ = controller.isDark.value;
       return LayoutBuilder(
         builder: (context, constraints) {
@@ -202,8 +266,10 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                 hasUnsavedChanges:
                 controller.hasUnsavedChanges.value,
                 loading: loading,
-                onBack: controller.backPage,
-                onSave: loading ? null : _submit,
+                onBack: () {
+                  if (!uploadingImage) controller.backPage();
+                },
+                onSave: (loading || uploadingImage || analyzingWithAI) ? null : _submit,
               ),
 
               const Divider(height: 1),
@@ -257,7 +323,8 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
           );
         },
       );
-    });
+      }),
+    );
   }
 
   Widget _input(
@@ -295,6 +362,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
       String hint,
       IconData icon, {
         bool required = false,
+        bool readOnly = false,
         TextInputType keyboardType = TextInputType.text,
       }) {
     return Column(
@@ -304,6 +372,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
         TextFormField(
           controller: controller,
           keyboardType: keyboardType,
+          readOnly: readOnly,
           decoration: Wapp.TextFieldDecoration(
             Global.primary,
             true,
@@ -311,78 +380,96 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
             icon,
           ),
           inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
+            TextInputFormatter.withFunction((oldValue,newValue) => RegExp(r'^\d*(?:[.,]\d*)?$').hasMatch(newValue.text) ? newValue : oldValue),
           ],
-          validator: required
-              ? (v) => (v == null || v.trim().isEmpty)
-              ? 'Campo obligatorio'
-              : null
-              : null,
+          validator: (v) {
+            if (v == null || v.trim().isEmpty) return required ? 'Campo obligatorio' : null;
+            final n = _decimal(v);
+            return n == null || !n.isFinite || n < 0 ? 'Ingrese un número válido' : null;
+          },
         ),
       ],
     );
   }
 
   Future<void> _submit() async {
+    if (loading || uploadingImage || analyzingWithAI) return;
     if (!_formKey.currentState!.validate()) return;
-
-    if(clientController.Consumo["id_consumo"] == null){
-      final idConsumo = await createConsumoApi(tipo: tipoSeleccionado!, idMipyme: clientController.Client["mipyme"]["id_mipyme"], createdBy: controller.User["id_usuario"]);
-      final consumo = await getConsumoApi(idConsumo: idConsumo);
-      clientController.setConsumo(consumo);
-      clientController.refreshClient();
+    final pendiente = servicioVerde && facturaPendiente;
+    final declaracion = declaradoCtrl.text.trim().isEmpty ? null : _parseCop(declaradoCtrl.text);
+    if (pendiente && (declaracion == null || !declaracion.isFinite || declaracion < 0)) {
+      Get.snackbar('Dato requerido', 'Registre el valor mensual aproximado.'); return;
     }
-
+    if (!pendiente && fechaInicio != null && fechaFin != null && fechaInicio!.isAfter(fechaFin!)) {
+      Get.snackbar('Periodo incorrecto', 'La fecha inicial no puede ser posterior a la final.'); return;
+    }
+    final actuales = <double>[];
+    final meses = <String?>[];
+    final vistos = <String>{};
+    final porcentaje = _decimal(porcentajePagoCtrl.text);
+    if (!pendiente) {
+      if (servicioVerde && (porcentaje == null || !porcentaje.isFinite || porcentaje < 0 || porcentaje > 100)) {
+        Get.snackbar('Dato incorrecto', 'El porcentaje de pago debe estar entre 0 y 100.'); return;
+      }
+      for (var i = 0; i < consumosAnterioresCtrls.length; i++) {
+        final valorMes = _decimal(consumosAnterioresCtrls[i].text);
+        final mes = mesesAnterioresCtrls[i].text.trim();
+        if (mes.isNotEmpty && (valorMes == null || !_mesValido(mes) || !vistos.add(mes))) {
+          Get.snackbar('Historial incorrecto', 'Revise el consumo y el mes (AAAA-MM), sin repetir meses.'); return;
+        }
+        if (valorMes != null) { actuales.add(valorMes); meses.add(mes.isEmpty ? null : mes); }
+      }
+    }
+    final promedio = _promedioHistorial() ?? _decimal(consumoPromedioCtrl.text);
+    final costo = _decimal(tarifaCtrl.text);
+    final valor = valorCtrl.text.trim().isEmpty ? null : _parseCop(valorCtrl.text);
+    final existente = clientController.Consumo['id_consumo'];
     setState(() => loading = true);
-
     try {
-      final clientController = Get.find<ClientController>();
-
-      await updateConsumoApi(
-        idConsumo: clientController.Consumo["id_consumo"], // ✅ clave
-        updatedBy: controller.User["id_usuario"],
-
-        // ✅ SOLO LO QUE CAMBIA
-        tipo: tipoSeleccionado,
-        proveedor: proveedorCtrl.text.trim(),
-        periodo_inicio: fechaBackend(fechaInicio),
-        periodo_fin: fechaBackend(fechaFin),
-        unidad: unidadCtrl.text.trim(),
-        observaciones: observacionesCtrl.text.trim(),
-        valor: valorCtrl.text.trim().isEmpty
-            ? null
-            : Utils.parseMoney(valorCtrl.text),
-
-        consumoActual: consumoActualCtrl.text.trim().isEmpty
-            ? null
-            : int.tryParse(consumoActualCtrl.text.trim()),
-
-        consumoPromedio: consumoPromedioCtrl.text.trim().isEmpty
-            ? null
-            : int.tryParse(consumoPromedioCtrl.text.trim()),
-        consumoAnteriores: consumosAnterioresCtrls.isEmpty
-            ? []
-            : consumosAnterioresCtrls
-            .map((c) => int.tryParse(c.text.trim()))
-            .where((v) => v != null)
-            .cast<int>()
-            .toList(),
-      );
-
-      clientController.refreshClient();
+      if (existente == null) {
+        final id = await createConsumoApi(
+          tipo: tipoSeleccionado!, idMipyme: clientController.Client['mipyme']['id_mipyme'],
+          createdBy: controller.User['id_usuario'],
+          facturaPendiente: pendiente, valorMensualDeclarado: pendiente ? declaracion : null,
+          porcentajePago: !pendiente && servicioVerde ? porcentaje : null,
+          mesesAnteriores: pendiente ? null : meses,
+          proveedor: pendiente ? null : proveedorCtrl.text.trim(),
+          periodo_inicio: pendiente ? null : fechaBackend(fechaInicio), periodo_fin: pendiente ? null : fechaBackend(fechaFin),
+          valor: pendiente ? null : valor, costoUnitario: pendiente ? null : costo,
+          consumoActual: pendiente ? null : _decimal(consumoActualCtrl.text), consumoPromedio: pendiente ? null : promedio,
+          consumoAnteriores: pendiente ? null : actuales, unidad: pendiente ? null : unidadCtrl.text.trim(),
+          observaciones: observacionesCtrl.text.trim(),
+        );
+        if(id <= 0) throw Exception('No se pudo registrar el consumo.');
+      } else {
+        // If still pending, keep data that may have been extracted after attaching evidence.
+        final previo=clientController.Consumo;
+        final c=previo['consumo'] is Map ? previo['consumo'] as Map : <String,dynamic>{};
+        await updateConsumoApi(
+          idConsumo: existente, revisionRegistro: _registroRevision.requiredValue, updatedBy: controller.User['id_usuario'],
+          tipo: tipoSeleccionado, facturaPendiente: pendiente,
+          actualizarPorcentajePago: !pendiente && servicioVerde,
+          porcentajePago: !pendiente && servicioVerde ? porcentaje : null,
+          mesesAnteriores: pendiente ? null : meses,
+          valorMensualDeclarado: pendiente ? declaracion : null,
+          proveedor: pendiente ? previo['proveedor']?.toString() : proveedorCtrl.text.trim(),
+          periodo_inicio: pendiente ? fechaBackend(DateTime.tryParse('${previo['periodo_inicio']??''}')) : fechaBackend(fechaInicio),
+          periodo_fin: pendiente ? fechaBackend(DateTime.tryParse('${previo['periodo_fin']??''}')) : fechaBackend(fechaFin),
+          unidad: pendiente ? previo['unidad']?.toString() : unidadCtrl.text.trim(),
+          observaciones: observacionesCtrl.text.trim(),
+          valor: pendiente ? _decimal('${previo['valor']??''}') : valor,
+          costoUnitario: pendiente ? _decimal('${previo['costo_unitario']??''}') : costo,
+          consumoActual: pendiente ? _decimal('${c['actual']??''}') : _decimal(consumoActualCtrl.text),
+          consumoPromedio: pendiente ? _decimal('${c['promedio']??''}') : promedio,
+          consumoAnteriores: pendiente ? (c['anteriores'] is List ? (c['anteriores'] as List).map((v)=>_decimal('$v')).whereType<double>().toList() : null) : actuales,
+        );
+      }
+      await clientController.refreshClient();
       controller.hasUnsavedChanges.value = false;
       controller.backPage();
-
     } catch (e) {
-      Get.snackbar(
-        'Error',
-        e.toString(),
-        snackPosition: SnackPosition.BOTTOM,
-      );
-    } finally {
-      setState(() => loading = false);
-    }
-
+      Get.snackbar('Error', e.toString(), snackPosition: SnackPosition.BOTTOM);
+    } finally { if(mounted) setState(() => loading = false); }
   }
 
   Future<void> pickImage() async {
@@ -392,44 +479,13 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
       source: ImageSource.gallery,
     );
 
-    if (image != null) {
+    if (image != null && _editorFacturaActivo() && !uploadingImage && !loading && !analyzingWithAI) {
       setState(() {
         selectedImage = image;
+        selectedDocument = null;
+        isDocumentSelected = false;
         controller.hasUnsavedChanges.value = true;
       });
-    }
-  }
-
-  Future<void> _uploadImage() async {
-    if (selectedImage == null) {
-      Get.snackbar("Error", "Selecciona una imagen primero");
-      return;
-    }
-
-    setState(() => uploadingImage = true);
-
-    try {
-      final consumo = Get.find<ClientController>().Consumo;
-
-      await uploadImagenConsumoApi(
-        idConsumo: consumo["id_consumo"],
-        createdBy: controller.User["id_usuario"],
-        image: selectedImage!,
-      );
-
-      Get.find<ClientController>().setConsumo(await getConsumoApi(idConsumo: consumo["id_consumo"]));
-
-      // ✅ RESET COMPLETO DEL PICKER
-      setState(() {
-        selectedImage = null;
-      });
-
-      Get.snackbar("OK", "Imagen subida correctamente");
-
-    } catch (e) {
-      Get.snackbar("Error", e.toString());
-    } finally {
-      setState(() => uploadingImage = false);
     }
   }
 
@@ -443,9 +499,12 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
         source: ImageSource.gallery,
       );
 
-      if (image != null) {
+      if (image != null && _editorFacturaActivo() && !uploadingImage && !loading && !analyzingWithAI) {
         setState(() {
           selectedImage = image;
+          selectedDocument = null;
+          isDocumentSelected = false;
+          controller.hasUnsavedChanges.value = true;
         });
       }
 
@@ -457,9 +516,12 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
         ),
       );
 
-      if (image != null) {
+      if (image != null && _editorFacturaActivo() && !uploadingImage && !loading && !analyzingWithAI) {
         setState(() {
           selectedImage = image;
+          selectedDocument = null;
+          isDocumentSelected = false;
+          controller.hasUnsavedChanges.value = true;
         });
       }
     }
@@ -714,7 +776,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
       ],
     );
 
-    if (result != null && result.isNotEmpty) {
+    if (result != null && result.isNotEmpty && _editorFacturaActivo() && !uploadingImage && !loading && !analyzingWithAI) {
       setState(() {
         selectedDocument = result.first;
         selectedImage = null;
@@ -724,70 +786,6 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
     }
   }
 
-  Future<void> _uploadDocument() async {
-
-    if (selectedDocument == null) {
-
-      Get.snackbar(
-        "Error",
-        "Selecciona un documento primero",
-      );
-
-      return;
-    }
-
-    setState(() {
-      uploadingImage = true;
-    });
-
-    try {
-
-      final consumo =
-          clientController.Consumo;
-
-      await uploadDocumentoConsumoApi(
-        idConsumo:
-        consumo["id_consumo"],
-        createdBy:
-        controller.User["id_usuario"],
-        documento:
-        selectedDocument!,
-      );
-
-      clientController.setConsumo(
-        await getConsumoApi(
-          idConsumo:
-          consumo["id_consumo"],
-        ),
-      );
-
-      setState(() {
-
-        selectedDocument = null;
-        isDocumentSelected = false;
-
-      });
-
-      Get.snackbar(
-        "Éxito",
-        "Documento subido correctamente",
-      );
-
-    } catch (e) {
-
-      Get.snackbar(
-        "Error",
-        e.toString(),
-      );
-
-    } finally {
-
-      setState(() {
-        uploadingImage = false;
-      });
-
-    }
-  }
 
   Widget _documentIcon(String? ext) {
 
@@ -825,38 +823,88 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
     }
   }
 
-  Future<void> openDocumento(
-      Map<String, dynamic> doc,
-      ) async {
-    final String url = Utils.buildUrl(doc);
-    final Uri? uri = Uri.tryParse(url);
-
-    if (uri == null || !uri.hasScheme || (uri.scheme != 'http' && uri.scheme != 'https')) {
-      throw Exception('La URL del documento no es válida: $url');
-    }
-
-    final bool abierto = await launchUrl(
-      uri,
-      mode: LaunchMode.externalApplication,
-      webOnlyWindowName: '_blank',
+  Future<void> _guardarAdjunto(AdjuntoFactura adjunto) async {
+    await FilePicker.saveFile(
+      dialogTitle: 'Guardar documento adjunto',
+      fileName: adjunto.nombre,
+      bytes: adjunto.bytes,
+      mimeType: adjunto.mime,
+      type: FileType.custom,
+      allowedExtensions: [adjunto.extension],
     );
+  }
 
-    if (!abierto) {
-      throw Exception('No fue posible abrir el documento: $url');
+  Future<void> openDocumento(Map<String, dynamic> doc) async {
+    if (_abriendoDocumento) return;
+    setState(() => _abriendoDocumento = true);
+    try {
+      final adjunto = await descargarAdjuntoFactura(
+        doc,
+        baseUrl: Global.baseUrl,
+        autorizacion: Utils.imageHeaders['Authorization'] ?? '',
+      );
+      if (!mounted) return;
+      if (adjunto.extension != 'pdf') {
+        await _guardarAdjunto(adjunto);
+        return;
+      }
+      await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+        builder: (contextoVisor) => Scaffold(
+          appBar: AppBar(
+            title: Text(adjunto.nombre, overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(
+                tooltip: 'Descargar documento',
+                icon: const Icon(Icons.download_rounded),
+                onPressed: () async {
+                  try {
+                    await _guardarAdjunto(adjunto);
+                  } catch (_) {
+                    if (!contextoVisor.mounted) return;
+                    ScaffoldMessenger.of(contextoVisor).showSnackBar(
+                      const SnackBar(content: Text('No fue posible guardar el documento.')),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+          body: VisorPdfFve(bytes: adjunto.bytes, nombreArchivo: adjunto.nombre),
+        ),
+      ));
+    } finally {
+      if (mounted) setState(() => _abriendoDocumento = false);
     }
   }
 
-  Future<void> abrirEnlace(String url) async {
-    final uri = Uri.parse(url);
-
-    final abierto = await launchUrl(
-      uri,
-      mode: LaunchMode.externalApplication,
+  Widget _buildFacturaPendienteCard() {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Global.primary.withOpacity(facturaPendiente ? 0.15 : 0.08),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Global.primary, width: 1.5),
+      ),
+      child: SwitchListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        secondary: Icon(Icons.receipt_long_rounded, color: Global.primary, size: 28),
+        title: Text(
+          'Factura pendiente',
+          style: GoogleFonts.poppins(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: Global.text,
+          ),
+        ),
+        subtitle: Text(
+          'Activa esta opción si el cliente no tiene la factura.',
+          style: GoogleFonts.poppins(fontSize: 13, color: Global.textSecondary),
+        ),
+        activeColor: Global.primary,
+        value: facturaPendiente,
+        onChanged: uploadingImage ? null : (v) { setState(()=>facturaPendiente=v); _markAsChanged(); },
+      ),
     );
-
-    if (!abierto) {
-      throw Exception('No fue posible abrir el enlace: $url');
-    }
   }
 
   Widget _buildMainForm({required bool isDesktop,}) {
@@ -864,6 +912,10 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
       key: _formKey,
       child: Column(
         children: [
+          if (servicioVerde && (eraPendiente || clientController.Consumo['id_consumo'] == null)) ...[
+            _buildFacturaPendienteCard(),
+            const SizedBox(height: 16),
+          ],
           _SectionCard(
             title: 'Datos de la factura',
             subtitle:
@@ -873,6 +925,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
             child: _buildInvoiceFields(isDesktop),
           ),
 
+          if (!facturaPendiente) ...[
           const SizedBox(height: 16),
 
           _SectionCard(
@@ -896,6 +949,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
             color: const Color(0xFFF5A000),
             child: _buildPeriodFields(isDesktop),
           ),
+          ],
 
           if (clientController.Consumo["id_consumo"] !=
               null) ...[
@@ -947,20 +1001,16 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                 decimal: true,
               ),
             ),
-            _inputNumber(
-              consumoPromedioCtrl,
-              'Consumo promedio',
-              Icons.analytics_outlined,
-              keyboardType:
-              const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-            ),
+            if (_promedioHistorial() == null)
+              _inputNumber(consumoPromedioCtrl, 'Consumo promedio', Icons.analytics_outlined,
+                keyboardType: const TextInputType.numberWithOptions(decimal:true)),
           ],
         ),
 
         const SizedBox(height: 18),
 
+        _buildGraficoConsumos(),
+        const SizedBox(height: 12),
         _buildPreviousConsumptions(),
       ],
     );
@@ -995,6 +1045,32 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
     );
   }
 
+  Widget _buildGraficoConsumos() {
+    final puntos = <MapEntry<String,double>>[];
+    for (var i = 0; i < consumosAnterioresCtrls.length; i++) {
+      final v = _decimal(consumosAnterioresCtrls[i].text);
+      if (v == null || !v.isFinite || v < 0) continue;
+      final mes = mesesAnterioresCtrls[i].text.trim();
+      puntos.add(MapEntry(_mesValido(mes) ? _mesVisible(mes) : 'Sin mes ${i+1}', v));
+    }
+    final actual = _decimal(consumoActualCtrl.text);
+    final tieneActual = actual != null && actual.isFinite && actual >= 0;
+    if (tieneActual) {
+      final fin = fechaFin;
+      puntos.add(MapEntry(fin == null ? 'Actual' : '${_mesVisible(DateFormat('yyyy-MM').format(fin))}\nActual', actual!));
+    }
+    if (puntos.isEmpty) return const SizedBox.shrink();
+    final promedio = _promedioHistorial() ?? _decimal(consumoPromedioCtrl.text);
+    return _GraficoHistorialFactura(
+      puntos: puntos,
+      tieneActual: tieneActual,
+      promedio: promedio != null && promedio.isFinite && promedio >= 0
+          ? promedio : null,
+      unidad: unidadCtrl.text.trim(),
+      formato: _formatoConsumo,
+    );
+  }
+
   Widget _buildPreviousConsumptions() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1016,14 +1092,11 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                 final newController =
                 TextEditingController();
 
-                newController.addListener(
-                  _markAsChanged,
-                );
-
+                newController.addListener(_actualizarVista);
+                final mes = TextEditingController()..addListener(_actualizarVista);
                 setState(() {
-                  consumosAnterioresCtrls.add(
-                    newController,
-                  );
+                  consumosAnterioresCtrls.add(newController);
+                  mesesAnterioresCtrls.add(mes);
                 });
 
                 _markAsChanged();
@@ -1069,6 +1142,13 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                 ),
                 child: Row(
                   children: [
+                    Expanded(child: TextFormField(
+                      controller: mesesAnterioresCtrls[index],
+                      decoration: Wapp.TextFieldDecoration(Global.primary, true, 'Mes (AAAA-MM)', Icons.calendar_month_outlined),
+                      inputFormatters: [LengthLimitingTextInputFormatter(7), FilteringTextInputFormatter.allow(RegExp(r'[0-9-]'))],
+                      validator: (v) => v==null || v.trim().isEmpty || _mesValido(v.trim()) ? null : 'Use AAAA-MM',
+                    )),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: TextFormField(
                         controller:
@@ -1079,10 +1159,9 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                           decimal: true,
                         ),
                         inputFormatters: [
-                          FilteringTextInputFormatter.allow(
-                            RegExp(r'^\d*[\.,]?\d*'),
-                          ),
+                          TextInputFormatter.withFunction((oldValue,newValue) => RegExp(r'^\d*(?:[.,]\d*)?$').hasMatch(newValue.text) ? newValue : oldValue),
                         ],
+                        validator: (v) { if(v==null||v.trim().isEmpty)return null; final n=_decimal(v); return n==null||!n.isFinite||n<0?'Ingrese un número válido':null; },
                         decoration:
                         Wapp.TextFieldDecoration(
                           Global.primary,
@@ -1100,6 +1179,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                             .removeAt(index);
 
                         removed.dispose();
+                        mesesAnterioresCtrls.removeAt(index).dispose();
                         _markAsChanged();
 
                         setState(() {});
@@ -1120,6 +1200,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
   }
 
   Widget _buildSidePanel() {
+    if(facturaPendiente)return const SizedBox.shrink();
     return Column(
       children: [
         _buildAiCard(),
@@ -1227,7 +1308,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
             width: double.infinity,
             height: 46,
             child: ElevatedButton.icon(
-              onPressed: canAnalyze && !analyzingWithAI
+              onPressed: canAnalyze && !analyzingWithAI && !uploadingImage && !loading
                   ? _analyzeConsumption
                   : null,
               icon: analyzingWithAI
@@ -1273,6 +1354,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
   }
 
   Future<void> _analyzeConsumption() async {
+    if (uploadingImage || loading || analyzingWithAI) return;
     final idConsumo =
     clientController.Consumo["id_consumo"];
 
@@ -1303,6 +1385,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
 
     try {
       await analizarConsumoApi(
+        revisionRegistro: _registroRevision.requiredValue,
         idConsumo: idConsumo,
       );
 
@@ -1310,8 +1393,14 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
       await clientController.refreshClient();
 
       _synchronizeForm();
+      if(eraPendiente && mounted) setState(()=>facturaPendiente=false);
 
-      controller.hasUnsavedChanges.value = false;
+      final guardado = clientController.Consumo['consumo'];
+      final porcentajeGuardado = guardado is Map
+          ? _decimal('${guardado['porcentaje_pago'] ?? '100'}')
+          : 100.0;
+      controller.hasUnsavedChanges.value = eraPendiente ||
+          (servicioVerde && _decimal(porcentajePagoCtrl.text) != porcentajeGuardado);
 
       Get.snackbar(
         'Análisis completado',
@@ -1335,14 +1424,19 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
 
   void _synchronizeForm() {
     final invoice = clientController.Consumo;
+    _registroRevision.capture(invoice['revision_registro']);
     final consumption = invoice["consumo"];
 
     proveedorCtrl.text =
         invoice["proveedor"]?.toString() ?? '';
 
-    valorCtrl.text = Utils.formatMiles(
-      invoice["valor"] ?? 0,
-    );
+    valorCtrl.text = invoice["valor"] == null ? '' : _cop(invoice["valor"]);
+    tarifaCtrl.text = invoice["costo_unitario"]?.toString() ?? '';
+
+    eraPendiente = consumption is Map && consumption['factura_pendiente'] == true;
+    facturaPendiente = eraPendiente;
+    declaradoCtrl.text = consumption is Map && consumption['valor_mensual_declarado'] != null
+        ? _cop(consumption['valor_mensual_declarado']) : '';
 
     unidadCtrl.text =
         invoice["unidad"]?.toString() ?? '';
@@ -1360,30 +1454,10 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
       consumoPromedioCtrl.text =
           consumption["promedio"]?.toString() ?? '';
 
-      for (final fieldController
-      in consumosAnterioresCtrls) {
-        fieldController.dispose();
-      }
 
-      consumosAnterioresCtrls = [];
-
-      if (consumption["anteriores"] is List) {
-        consumosAnterioresCtrls =
-            (consumption["anteriores"] as List)
-                .map((value) {
-              final fieldController =
-              TextEditingController(
-                text: value.toString(),
-              );
-
-              fieldController.addListener(
-                _markAsChanged,
-              );
-
-              return fieldController;
-            }).toList();
-      }
     }
+
+    _cargarHistorial(consumption);
 
     final start = invoice["periodo_inicio"];
     final end = invoice["periodo_fin"];
@@ -1469,19 +1543,19 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                 label: 'Galería',
                 icon: Icons.image_outlined,
                 onPressed:
-                uploadingImage ? null : pickImage,
+                (uploadingImage || loading || analyzingWithAI) ? null : pickImage,
               ),
               _evidenceSourceButton(
                 label: 'Cámara',
                 icon: Icons.camera_alt_outlined,
                 onPressed:
-                uploadingImage ? null : takePhoto,
+                (uploadingImage || loading || analyzingWithAI) ? null : takePhoto,
               ),
               _evidenceSourceButton(
                 label: 'Documento',
                 icon: Icons.description_outlined,
                 onPressed:
-                uploadingImage ? null : pickDocument,
+                (uploadingImage || loading || analyzingWithAI) ? null : pickDocument,
               ),
             ],
           ),
@@ -1495,7 +1569,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                   child: SizedBox(
                     height: 46,
                     child: ElevatedButton.icon(
-                      onPressed: uploadingImage
+                      onPressed: (uploadingImage || loading || analyzingWithAI)
                           ? null
                           : _uploadSelectedEvidence,
                       icon: uploadingImage
@@ -1649,45 +1723,99 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
     );
   }
 
-  Future<void> _uploadSelectedEvidence() async {
-    if (selectedImage == null &&
-        selectedDocument == null) {
+  bool _editorFacturaActivo() => mounted &&
+      controller.page.value == AsesorRoutes.editConsumo;
+
+  Future<void> _pegarImagen(XFile imagen) async {
+    if (!_editorFacturaActivo()) return;
+    if (facturaPendiente) {
+      Get.snackbar('Factura pendiente', 'Desactiva Factura pendiente para adjuntar evidencia.');
       return;
     }
+    if (loading || uploadingImage || analyzingWithAI) {
+      Get.snackbar('Error', 'Espera a que termine la operacion actual.');
+      return;
+    }
+    if (selectedImage != null || selectedDocument != null) {
+      Get.snackbar('Error', 'Sube o quita primero el archivo seleccionado.');
+      return;
+    }
+    setState(() {
+      selectedImage = imagen;
+      isDocumentSelected = false;
+    });
+    await _uploadSelectedEvidence(desdePegado: true);
+  }
 
+  Future<void> _uploadSelectedEvidence({bool desdePegado = false}) async {
+    if (!_editorFacturaActivo() || loading || uploadingImage ||
+        analyzingWithAI || facturaPendiente) return;
+    final imagen = selectedImage;
+    final documento = selectedDocument;
+    if (imagen == null && documento == null) return;
+
+    // Bloquear antes de crear un registro o iniciar una peticion, tambien
+    // cuando el usuario pega otra imagen rapidamente o pulsa Guardar.
+    final tipo = tipoSeleccionado ?? 'Agua';
+    final creadoPor = controller.User['id_usuario'];
+    setState(() => uploadingImage = true);
     try {
-      if (clientController.Consumo["id_consumo"] ==
-          null) {
-        final idConsumo = await createConsumoApi(
-          tipo: tipoSeleccionado ?? 'Agua',
-          idMipyme: clientController
-              .Client["mipyme"]["id_mipyme"],
-          createdBy:
-          controller.User["id_usuario"],
+      var id = int.tryParse('${clientController.Consumo['id_consumo'] ?? ''}');
+      if (id == null || id <= 0) {
+        final nuevoId = await createConsumoApi(
+          onRevision: _registroRevision.capture,
+          tipo: tipo,
+          idMipyme: clientController.Client['mipyme']['id_mipyme'],
+          createdBy: creadoPor,
         );
-
-        final invoice = await getConsumoApi(
+        if (nuevoId <= 0) throw StateError('No se pudo registrar la factura.');
+        if (!_editorFacturaActivo() || clientController.Consumo['id_consumo'] != null) return;
+        // Conservar el identificador si una carga o un refresco posterior falla.
+        id = nuevoId;
+        clientController.setConsumo({
+          ...clientController.Consumo,
+          'id_consumo': id,
+          'tipo': tipo,
+        });
+      }
+      final idConsumo = id;
+      bool sigueFactura() => _editorFacturaActivo() &&
+          '${clientController.Consumo['id_consumo']}' == '$idConsumo';
+      if (!sigueFactura()) return;
+      if (imagen != null) {
+        await uploadImagenConsumoApi(
           idConsumo: idConsumo,
+          createdBy: creadoPor,
+          image: imagen,
         );
-
-        clientController.setConsumo(invoice);
-
-        await clientController.refreshClient();
+      } else {
+        await uploadDocumentoConsumoApi(
+          idConsumo: idConsumo,
+          createdBy: creadoPor,
+          documento: documento!,
+        );
       }
-
-      if (selectedImage != null) {
-        await _uploadImage();
-      } else if (selectedDocument != null) {
-        await _uploadDocument();
+      if (!sigueFactura()) return;
+      _clearSelection();
+      final factura = await getConsumoApi(idConsumo: idConsumo);
+      if (!sigueFactura()) return;
+      clientController.setConsumo(factura);
+      await clientController.refreshClient();
+      if (!sigueFactura()) return;
+      // Al pegar evidencia no descartar otros datos escritos en el formulario.
+      if (!desdePegado) {
+        controller.hasUnsavedChanges.value = eraPendiente && !facturaPendiente;
       }
-
-      controller.hasUnsavedChanges.value = false;
+      Get.snackbar('OK', imagen != null
+          ? 'Imagen subida correctamente' : 'Documento subido correctamente');
     } catch (error) {
-      Get.snackbar(
-        'Error',
-        error.toString(),
-        snackPosition: SnackPosition.BOTTOM,
-      );
+      if (!_editorFacturaActivo()) return;
+      if (selectedImage != null || selectedDocument != null) {
+        controller.hasUnsavedChanges.value = true;
+      }
+      Get.snackbar('Error', error.toString(), snackPosition: SnackPosition.BOTTOM);
+    } finally {
+      if (mounted) setState(() => uploadingImage = false);
     }
   }
 
@@ -1834,6 +1962,8 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
             const SizedBox(height: 18),
 
           if (documents.isNotEmpty) ...[
+            if (_abriendoDocumento)
+              const LinearProgressIndicator(),
             Text(
               'Documentos',
               style: GoogleFonts.poppins(
@@ -1889,7 +2019,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                         child: Material(
                           color: Colors.transparent,
                           child: InkWell(
-                            onTap: deleting
+                            onTap: deleting || _abriendoDocumento
                                 ? null
                                 : () async {
                               try {
@@ -2091,7 +2221,7 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
           ),
 
           OutlinedButton(
-            onPressed: confirmDeleteConsumo,
+            onPressed: uploadingImage ? null : confirmDeleteConsumo,
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.red,
               side: BorderSide(
@@ -2131,9 +2261,10 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
                       child: Text(tipo),
                     );
                   }).toList(),
-                  onChanged: (value) {
+                  onChanged: eraPendiente ? null : (value) {
                     setState(() {
                       tipoSeleccionado = value;
+                      if(!servicioVerde) facturaPendiente = false;
                     });
 
                     _markAsChanged();
@@ -2155,14 +2286,15 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
               ],
             ),
 
-            _input(
-              proveedorCtrl,
-              'Proveedor',
-              Icons.business_outlined,
-            ),
+            if(!facturaPendiente) _input(proveedorCtrl, 'Proveedor', Icons.business_outlined),
           ],
         ),
 
+        if(facturaPendiente) ...[
+          _inputMoney(declaradoCtrl, 'Valor mensual aproximado (COP)', Icons.attach_money_rounded, 'Valor declarado'),
+          const SizedBox(height: 12),
+          _inputArea(observacionesCtrl, 'Observaciones', Icons.description_outlined, 'Observaciones'),
+        ] else ...[
         const SizedBox(height: 14),
 
         _responsiveFields(
@@ -2182,7 +2314,109 @@ class _EditconsumoasesorState extends State<Editconsumoasesor> {
             ),
           ],
         ),
+        const SizedBox(height: 14),
+        _inputNumber(tarifaCtrl, 'Tarifa unitaria (COP por unidad)', Icons.price_change_outlined,
+          keyboardType: const TextInputType.numberWithOptions(decimal:true)),
+        if(servicioVerde) ...[
+          const SizedBox(height: 14),
+          _buildPorcentajePago(),
+        ],
+        if(eraPendiente && declaradoCtrl.text.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top:10), child: Text('Valor mensual declarado anteriormente: ${declaradoCtrl.text} COP')),
+        ],
       ],
+    );
+  }
+
+  void _seleccionarPorcentaje(double porcentaje) {
+    if (!porcentaje.isFinite || porcentaje < 0 || porcentaje > 100) return;
+    porcentajePagoCtrl.text = porcentaje == porcentaje.roundToDouble()
+        ? porcentaje.toInt().toString() : porcentaje.toString();
+  }
+
+  Widget _buildPorcentajePago() {
+    final registrado = _decimal(porcentajePagoCtrl.text);
+    final valido = registrado != null && registrado.isFinite &&
+        registrado >= 0 && registrado <= 100;
+    final porcentaje = valido ? registrado! : 100.0;
+    final valorFactura = _parseCop(valorCtrl.text);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Global.primary.withOpacity(0.06),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Global.primary.withOpacity(0.30)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.percent_rounded, color: Global.primary, size: 22),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Porcentaje de la factura que paga el negocio',
+                style: GoogleFonts.poppins(fontWeight: FontWeight.w600, fontSize: 13))),
+              const SizedBox(width: 8),
+              Text(valido ? '${_cop(porcentaje)} %' : 'Sin definir',
+                style: GoogleFonts.poppins(fontSize: 20, fontWeight: FontWeight.w700,
+                  color: Global.primary)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final opcion in [25.0, 50.0, 75.0, 100.0])
+                ChoiceChip(
+                  label: Text(opcion == 100 ? 'Pago total · 100 %' : '${opcion.toInt()} %'),
+                  selected: valido && porcentaje == opcion,
+                  onSelected: (_) => _seleccionarPorcentaje(opcion),
+                  selectedColor: Global.primary.withOpacity(0.18),
+                  checkmarkColor: Global.primary,
+                ),
+              SizedBox(
+                width: 170,
+                child: TextFormField(
+                  controller: porcentajePagoCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    labelText: 'Otro porcentaje',
+                    suffixText: '%',
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  inputFormatters: [
+                    TextInputFormatter.withFunction((oldValue, newValue) {
+                      final texto = newValue.text;
+                      if (texto.isEmpty) return newValue;
+                      if (!RegExp(r'^\d{1,3}(?:[.,]\d*)?$').hasMatch(texto)) return oldValue;
+                      final n = _decimal(texto);
+                      return n != null && n.isFinite && n >= 0 && n <= 100
+                          ? newValue : oldValue;
+                    }),
+                  ],
+                  validator: (texto) {
+                    final n = _decimal(texto ?? '');
+                    return n == null || !n.isFinite || n < 0 || n > 100
+                        ? 'Ingrese de 0 a 100' : null;
+                  },
+                ),
+              ),
+            ],
+          ),
+          if (!valido)
+            const Padding(padding: EdgeInsets.only(top: 8),
+              child: Text('Ingrese un porcentaje entre 0 y 100 antes de guardar.')),
+          if (valido && valorFactura != null && valorFactura.isFinite) ...[
+            const SizedBox(height: 12),
+            Text('Valor asumido por el negocio: ${_cop(valorFactura * porcentaje / 100)} COP',
+              style: GoogleFonts.poppins(fontWeight: FontWeight.w600, fontSize: 13)),
+          ],
+        ],
+      ),
     );
   }
 
@@ -2566,3 +2800,189 @@ class _SectionCard extends StatelessWidget {
   }
 }
 
+
+/// Presentación del historial; no modifica los consumos ni sus períodos.
+class _GraficoHistorialFactura extends StatefulWidget {
+  final List<MapEntry<String, double>> puntos;
+  final bool tieneActual;
+  final double? promedio;
+  final String unidad;
+  final String Function(num) formato;
+
+  const _GraficoHistorialFactura({
+    required this.puntos,
+    required this.tieneActual,
+    required this.promedio,
+    required this.unidad,
+    required this.formato,
+  });
+
+  @override
+  State<_GraficoHistorialFactura> createState() => _GraficoHistorialFacturaState();
+}
+
+class _GraficoHistorialFacturaState extends State<_GraficoHistorialFactura> {
+  final _scroll = ScrollController(keepScrollOffset: false);
+  static const double _altoPlot = 144;
+  static const double _altoBarras = 106;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _desplazar(int sentido, double anchoBarra) {
+    if (!_scroll.hasClients) return;
+    final posicion = _scroll.position;
+    final paso = (posicion.viewportDimension / anchoBarra).floor();
+    final destino = (posicion.pixels + sentido * (paso > 1 ? paso - 1 : 1) * anchoBarra)
+        .clamp(posicion.minScrollExtent, posicion.maxScrollExtent).toDouble();
+    _scroll.animateTo(destino,
+      duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+  }
+
+  Widget _flecha({required bool visible, required int sentido, required double anchoBarra}) {
+    // Se conserva el espacio para que las flechas no desplacen la leyenda.
+    return SizedBox(width: 40, height: 40, child: visible
+        ? IconButton(
+            tooltip: sentido < 0 ? 'Ver meses anteriores' : 'Ver meses siguientes',
+            style: IconButton.styleFrom(
+              backgroundColor: Global.primary.withOpacity(.12),
+              foregroundColor: Global.primary,
+              padding: EdgeInsets.zero,
+            ),
+            icon: Icon(sentido < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded, size: 26),
+            onPressed: () => _desplazar(sentido, anchoBarra),
+          )
+        : const SizedBox.shrink());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final puntos = widget.puntos;
+    final promedio = widget.promedio;
+    final colorPromedio = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFFFC46B) : const Color(0xFFA05C14);
+    final maximo = puntos.fold<double>(
+      promedio != null && promedio > 1 ? promedio : 1.0,
+      (m, p) => p.value > m ? p.value : m,
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: Global.text.withOpacity(.12)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Historial de consumo ${widget.unidad}',
+          style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        LayoutBuilder(builder: (context, constraints) {
+          final ancho = (constraints.maxWidth / puntos.length).clamp(76.0, 125.0).toDouble();
+          final anchoGrafico = ancho * puntos.length;
+          final desborda = anchoGrafico > constraints.maxWidth + .5;
+          final maxDesplazamiento = desborda ? anchoGrafico - constraints.maxWidth : 0.0;
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (promedio != null || desborda)
+              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Expanded(child: promedio == null ? const SizedBox.shrink() : Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6, runSpacing: 3,
+                  children: [
+                    SizedBox(width: 25, height: 12,
+                      child: CustomPaint(painter: _LineaPromedioFactura(colorPromedio))),
+                    Text('Promedio: ${widget.formato(promedio)} ${widget.unidad}',
+                      style: TextStyle(color: colorPromedio, fontSize: 11, fontWeight: FontWeight.w600)),
+                  ],
+                )),
+                if (desborda)
+                  AnimatedBuilder(animation: _scroll, builder: (context, _) {
+                    final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+                    return Row(mainAxisSize: MainAxisSize.min, children: [
+                      _flecha(visible: offset > .5, sentido: -1, anchoBarra: ancho),
+                      const SizedBox(width: 4),
+                      _flecha(visible: offset < maxDesplazamiento - .5, sentido: 1, anchoBarra: ancho),
+                    ]);
+                  }),
+              ]),
+            const SizedBox(height: 6),
+            NotificationListener<ScrollMetricsNotification>(
+              onNotification: (_) {
+                // Al cambiar el ancho o el número de barras, refrescar los límites
+                // después del layout; evita mostrar una flecha sin recorrido.
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) setState(() {});
+                });
+                return false;
+              },
+              child: SingleChildScrollView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(width: anchoGrafico, child: Column(children: [
+                  SizedBox(height: _altoPlot, child: Stack(children: [
+                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      for (var i = 0; i < puntos.length; i++)
+                        SizedBox(width: ancho, height: _altoPlot, child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: Container(
+                            width: 28,
+                            height: _altoBarras * puntos[i].value / maximo,
+                            decoration: BoxDecoration(
+                              color: Global.primary.withOpacity(widget.tieneActual && i == puntos.length - 1 ? 1.0 : .42),
+                              borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                            ),
+                          ),
+                        )),
+                    ]),
+                    if (promedio != null)
+                      Positioned(left: 0, right: 0,
+                        top: _altoPlot - _altoBarras * promedio / maximo - 2,
+                        height: 2,
+                        child: IgnorePointer(child: CustomPaint(painter: _LineaPromedioFactura(colorPromedio))),
+                      ),
+                    for (var i = 0; i < puntos.length; i++)
+                      Positioned(left: i * ancho, width: ancho,
+                        top: _altoPlot - _altoBarras * puntos[i].value / maximo - 20,
+                        child: Center(child: Container(
+                          color: Global.container,
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: Text(widget.formato(puntos[i].value),
+                            maxLines: 1, style: const TextStyle(fontSize: 11)),
+                        )),
+                      ),
+                  ])),
+                  Container(height: 1, color: Global.text.withOpacity(.2)),
+                  const SizedBox(height: 6),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (final punto in puntos)
+                      SizedBox(width: ancho, child: Text(punto.key,
+                        textAlign: TextAlign.center, style: const TextStyle(fontSize: 11))),
+                  ]),
+                ])),
+              ),
+            ),
+          ]);
+        }),
+      ]),
+    );
+  }
+}
+
+class _LineaPromedioFactura extends CustomPainter {
+  final Color color;
+  const _LineaPromedioFactura(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final trazo = Paint()..color = color..strokeWidth = 1.5;
+    for (double x = 0; x < size.width; x += 9) {
+      final fin = (x + 5).clamp(0.0, size.width).toDouble();
+      canvas.drawLine(Offset(x, size.height / 2), Offset(fin, size.height / 2), trazo);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LineaPromedioFactura oldDelegate) => oldDelegate.color != color;
+}

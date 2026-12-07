@@ -11,12 +11,16 @@ import 'package:get_storage/get_storage.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:finanzas_verdes/services/session_manager.dart';
 
 void main () async {
-
+  WidgetsFlutterBinding.ensureInitialized();
   await GetStorage.init();
   await initializeDateFormatting('es');
   Get.put(Generalcontoller());
+  fvSession.onLogout = controller.logOut;
+  fvSession.onStaleExit = controller.closeStaleSessionView;
+  fvSession.initialize();
   runApp(Obx(() => GetMaterialApp(
     localizationsDelegates: const [
       GlobalMaterialLocalizations.delegate,
@@ -57,6 +61,7 @@ void main () async {
         displayColor: Colors.white,
       ),
     ),
+    builder: (context, child) => SessionShield(child: child ?? const SizedBox.shrink()),
     getPages: AppPages.routes,
     initialRoute: Routes.splash,
     themeMode: controller.themeMode,

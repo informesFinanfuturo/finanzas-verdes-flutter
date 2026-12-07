@@ -1111,6 +1111,11 @@ class _HomeclienteState
           height: 14,
         ),
 
+        if (_map(resumen['publicacion_ra05'])['recursos_pendientes'] is List) ...[
+          for (final r in (_map(resumen['publicacion_ra05'])['recursos_pendientes'] as List))
+            Text('${r=='energia'?'Energía':'Agua'}: Ahorro estimado pendiente de validación técnica.',style:TextStyle(color:Global.textSecondary,fontWeight:FontWeight.w600)),
+          const SizedBox(height:8),
+        ],
         LayoutBuilder(
           builder: (
               context,

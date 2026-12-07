@@ -8,7 +8,7 @@ import 'package:photo_view/photo_view.dart';
 Future<void> viewOneImageAsesorCliente(XFile imageFile) async {
   await Get.dialog(
     Dialog(
-      backgroundColor: Colors.black.withOpacity(0.6),
+      backgroundColor: Colors.black,
 
       insetPadding: EdgeInsets.zero,
       child: Stack(

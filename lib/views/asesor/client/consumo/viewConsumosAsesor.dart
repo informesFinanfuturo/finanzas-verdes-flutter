@@ -1,7 +1,7 @@
 import 'package:finanzas_verdes/app/config/Global.dart';
-import 'package:finanzas_verdes/utils/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 
 class Viewfacturasasesor extends StatefulWidget {
   final List<Map<String, dynamic>> facturas;
@@ -133,7 +133,13 @@ class _ViewfacturasasesorState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildHeader(isDesktop),
-
+                const SizedBox(height: 12),
+                Wrap(spacing: 10,runSpacing: 6,children: ['Energía','Agua'].map((tipo) {
+                  final filas=widget.facturas.where((f)=>f['tipo']==tipo).toList();
+                  final pendiente=filas.any((f)=>f['consumo'] is Map && f['consumo']['factura_pendiente']==true);
+                  final estado=pendiente?'Factura pendiente':filas.isEmpty?'Sin registro':'Registro disponible';
+                  return Chip(label:Text('$tipo: $estado'),avatar:Icon(pendiente?Icons.schedule:filas.isEmpty?Icons.info_outline:Icons.receipt_long,size:17,color:pendiente?Colors.orange:Global.primary));
+                }).toList()),
                 const SizedBox(height: 18),
 
                 _buildSearchField(),
@@ -192,7 +198,7 @@ class _ViewfacturasasesorState
                 ),
               ),
               Text(
-                '${widget.facturas.length} facturas registradas',
+                '${widget.facturas.where((f)=>f['consumo'] is! Map || f['consumo']['factura_pendiente'] != true).length} facturas registradas · ${widget.facturas.where((f)=>f['consumo'] is Map && f['consumo']['factura_pendiente'] == true).length} pendientes',
                 style: GoogleFonts.poppins(
                   fontSize: 12,
                   color: Global.text.withOpacity(0.6),
@@ -554,11 +560,14 @@ class _InvoiceCardState extends State<_InvoiceCard> {
       fallback: 'Sin fecha',
     );
 
-    final dynamic valor = widget.factura['valor'];
+    final c=widget.factura['consumo'];
+    final pendiente=c is Map && c['factura_pendiente']==true;
+    final dynamic valor = pendiente ? c['valor_mensual_declarado'] : widget.factura['valor'];
 
-    final String formattedValue = valor == null
-        ? 'Valor no registrado'
-        : '\$${Utils.formatMiles(valor)}';
+    final n = num.tryParse('$valor');
+    final porcentaje = c is Map ? num.tryParse('${c['porcentaje_pago']}') : null;
+    final formato=NumberFormat.decimalPattern('es_CO')..maximumFractionDigits=6;
+    final String formattedValue = n == null ? 'Valor no registrado' : '\$${formato.format(n)}${pendiente ? ' / mes (declarado)' : ''}';
 
     final Color typeColor = _getTypeColor(tipo);
 
@@ -610,7 +619,7 @@ class _InvoiceCardState extends State<_InvoiceCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      periodo,
+                      pendiente ? 'Factura pendiente' : periodo,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(
@@ -644,6 +653,8 @@ class _InvoiceCardState extends State<_InvoiceCard> {
                         color: Global.text.withOpacity(0.75),
                       ),
                     ),
+                    if (!pendiente && porcentaje != null && porcentaje >= 0 && porcentaje <= 100 && n != null)
+                      Text('Paga ${formato.format(porcentaje)}%: \$${formato.format(n*porcentaje/100)}', style: GoogleFonts.poppins(fontSize: 11, color: typeColor)),
                   ],
                 ),
               ),

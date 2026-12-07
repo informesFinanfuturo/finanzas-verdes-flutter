@@ -1686,7 +1686,7 @@ class _ActivosclienteState
             decoration:
             BoxDecoration(
               color:
-              Global.container,
+              Global.modalBackground,
 
               borderRadius:
               BorderRadius.circular(

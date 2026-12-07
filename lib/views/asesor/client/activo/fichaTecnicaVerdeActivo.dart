@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/models/api/fveInventarioApi.dart';
 import 'package:finanzas_verdes/views/asesor/client/activo/campoTecnicoVerde.dart';
+import 'package:finanzas_verdes/views/asesor/client/activo/capacidadBatidorasMolinos.dart';
 import 'package:finanzas_verdes/views/asesor/client/activo/perfilUsoActivo.dart';
 import 'package:flutter/material.dart';
 
@@ -14,6 +15,7 @@ class FichaTecnicaVerdeActivo extends StatefulWidget {
   final bool aplicarSugerenciasIA;
   final Map<String, dynamic>? perfilUsoInicial;
   final dynamic horarioEmpresa;
+  final dynamic historialUso;
   final ValueChanged<Map<String, dynamic>?>? onPerfilUsoChanged;
 
   const FichaTecnicaVerdeActivo({
@@ -25,6 +27,7 @@ class FichaTecnicaVerdeActivo extends StatefulWidget {
     this.aplicarSugerenciasIA = false,
     this.perfilUsoInicial,
     this.horarioEmpresa,
+    this.historialUso,
     this.onPerfilUsoChanged,
   });
 
@@ -41,6 +44,45 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
   Timer? _debounce;
   bool _dirty = false;
   int _version = 0;
+  String? _unidadCapacidad;
+  bool _capacidadEditada = false;
+
+  bool get _capacidadUnificada =>
+      _control.containsKey(CapacidadBatidorasMolinos.litros) &&
+      _control.containsKey(CapacidadBatidorasMolinos.kilogramos);
+
+  bool _admiteSugerencia(String clave, Map candidatos) =>
+      !_capacidadUnificada || CapacidadBatidorasMolinos.admiteSugerencia(
+        clave, _unidadCapacidad, candidatos);
+
+  void _unidadSugerida(String clave) {
+    if (_capacidadUnificada && CapacidadBatidorasMolinos.esCapacidad(clave)) {
+      _unidadCapacidad ??= clave;
+    }
+  }
+
+  void _cambiarUnidadCapacidad(String unidad) {
+    setState(() {
+      _unidadCapacidad = unidad;
+      _capacidadEditada = true;
+      for (final clave in [CapacidadBatidorasMolinos.litros, CapacidadBatidorasMolinos.kilogramos]) {
+        if (clave != unidad && _referenciasPendientes.remove(clave) != null) {
+          // Una referencia no confirmada no puede convertirse en dato al cambiar unidad.
+          _control[clave]?.clear();
+        }
+      }
+    });
+    _cambio();
+  }
+
+  void _editarCapacidad(String clave) {
+    _capacidadEditada = true;
+    _referenciasPendientes.remove(clave);
+    final otra = clave == CapacidadBatidorasMolinos.litros
+        ? CapacidadBatidorasMolinos.kilogramos : CapacidadBatidorasMolinos.litros;
+    if (_referenciasPendientes.remove(otra) != null) _control[otra]?.clear();
+    _cambio();
+  }
 
   @override
   void initState() {
@@ -97,6 +139,12 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
         final clave = campo['codigo'].toString();
         _control[clave] = TextEditingController(text: datos[clave]?.toString() ?? '');
       }
+      _capacidadEditada = false;
+      _unidadCapacidad = _capacidadUnificada
+          ? CapacidadBatidorasMolinos.unidadInicial(
+              _control[CapacidadBatidorasMolinos.litros]!.text,
+              _control[CapacidadBatidorasMolinos.kilogramos]!.text)
+          : null;
       // Precarga exclusivamente sugerencias nuevas con evidencia. No se guardan
       // en la caracterizacion hasta que el asesor revise y guarde la ficha.
       int precargados = 0;
@@ -110,10 +158,12 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
           final clave = entry.key.toString();
           final control = _control[clave];
           final definicion = definiciones[clave];
-          if (control == null || definicion == null || control.text.trim().isNotEmpty) continue;
+          if (control == null || definicion == null || control.text.trim().isNotEmpty ||
+              !_admiteSugerencia(clave, sugerencias)) continue;
           final valor = entry.value.toString();
           if (CampoTecnicoVerde.validar(definicion, valor) != null) continue;
           control.text = valor;
+          _unidadSugerida(clave);
           precargados++;
         }
       }
@@ -141,6 +191,8 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
     _dirty = true;
     final valores = <String, dynamic>{};
     for (final entry in _control.entries) {
+      if (_capacidadUnificada && !CapacidadBatidorasMolinos.incluirAlGuardar(
+          entry.key, _unidadCapacidad, _capacidadEditada)) continue;
       final texto = entry.value.text.trim();
       // No enviar estimaciones del informe como hechos por accidente.
       if (texto.isNotEmpty && !_referenciasPendientes.containsKey(entry.key)) {
@@ -165,10 +217,12 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
       final sugerencia = Map<String, dynamic>.from(entry.value as Map);
       final campo = _control[clave];
       final definicion = definiciones[clave];
-      if (campo == null || definicion == null || campo.text.trim().isNotEmpty) continue;
+      if (campo == null || definicion == null || campo.text.trim().isNotEmpty ||
+          !_admiteSugerencia(clave, sugerencias)) continue;
       final valor = sugerencia['valor']?.toString() ?? '';
       if (CampoTecnicoVerde.validar(definicion, valor) != null || valor.isEmpty) continue;
       campo.text = valor;
+      _unidadSugerida(clave);
       _referenciasPendientes[clave] = sugerencia;
       nuevos++;
     }
@@ -207,10 +261,12 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
       final clave = entry.key.toString();
       final campo = _control[clave];
       final definicion = definiciones[clave];
-      if (campo == null || definicion == null || campo.text.trim().isNotEmpty) continue;
+      if (campo == null || definicion == null || campo.text.trim().isNotEmpty ||
+          !_admiteSugerencia(clave, raw)) continue;
       final sugerido = entry.value.toString();
       if (CampoTecnicoVerde.validar(definicion, sugerido) != null) continue;
       campo.text = sugerido;
+      _unidadSugerida(clave);
       aplicados++;
     }
     if (aplicados > 0) {
@@ -291,9 +347,9 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
                       fontWeight: FontWeight.w600, color: Global.primary)),
                   ]),
                 ),
-                Text('Categoría asignada automáticamente',
-                  style: tema.textTheme.bodySmall?.copyWith(
-                    color: tema.colorScheme.onSurface.withOpacity(0.7))),
+                if (cat['subsector'] != null)
+                  Text(cat['subsector'] == 'Ambos' ? 'Restaurantes, cafeterías y alojamiento' : cat['subsector'].toString(),
+                    style: tema.textTheme.bodySmall),
               ]),
             const SizedBox(height: 18),
             ConstrainedBox(
@@ -305,6 +361,7 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
                     ? (disponible - 16) / 2 : disponible;
                 return Wrap(spacing: 16, runSpacing: 16, children: [
                   for (final raw in campos)
+                    if (!_capacidadUnificada || !CapacidadBatidorasMolinos.esCapacidad((raw as Map)['codigo'].toString()))
                     SizedBox(
                       width: ancho,
                       child: CampoTecnicoVerde(
@@ -315,6 +372,17 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
                           _referenciasPendientes.remove((raw as Map)['codigo'].toString());
                           _cambio();
                         },
+                      ),
+                    ),
+                  if (_capacidadUnificada)
+                    SizedBox(
+                      width: disponible,
+                      child: CapacidadBatidorasMolinos(
+                        unidad: _unidadCapacidad,
+                        controlLitros: _control[CapacidadBatidorasMolinos.litros]!,
+                        controlKg: _control[CapacidadBatidorasMolinos.kilogramos]!,
+                        onUnidadChanged: _cambiarUnidadCapacidad,
+                        onCapacidadChanged: _editarCapacidad,
                       ),
                     ),
                 ]);
@@ -392,15 +460,19 @@ class _FichaTecnicaVerdeActivoState extends State<FichaTecnicaVerdeActivo> {
             ]),
           ],
           // FVE_USO_ACTIVOS_V2: la captura de uso pertenece a la misma ficha.
-          if (widget.onPerfilUsoChanged != null) ...[
+          if (widget.onPerfilUsoChanged != null && !_cargando && _error == null &&
+              widget.tipo.trim().isNotEmpty) ...[
             const SizedBox(height: 20),
             Divider(color: tema.dividerColor.withOpacity(0.55)),
             const SizedBox(height: 16),
             PerfilUsoActivo(
-              key: ValueKey("uso-${widget.idActivo ?? 'nuevo'}-${widget.tipo}"),
+              key: ValueKey("uso-${widget.idActivo ?? 'nuevo'}-${widget.tipo}-${cat?['codigo'] ?? 'OTRO'}"),
               tipo: widget.tipo,
+              nombre: widget.nombre,
+              categoria: cat?['codigo']?.toString() ?? 'OTRO',
               inicial: widget.perfilUsoInicial,
               horarioEmpresa: widget.horarioEmpresa,
+              historialUso: widget.historialUso,
               onChanged: widget.onPerfilUsoChanged!,
             ),
           ],

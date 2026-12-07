@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/views/shared/catalog_product_photo.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/models/api/fveApi.dart';
 import 'package:finanzas_verdes/models/api/fveNegociacionApi.dart';
@@ -5,8 +6,12 @@ import 'package:file_picker/file_picker.dart';
 import 'visorPdfFveNativo.dart' if (dart.library.js_interop) 'visorPdfFveWeb.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'dialogoLineaAdicionalFve.dart';
+import 'selectorOpcionesFve.dart';
+import 'historialFve.dart';
 
 class NegociacionIntegralPanel extends StatefulWidget {
   final Map<String,dynamic> proceso;
@@ -22,6 +27,16 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
   static const etiquetas=['Diagnóstico','Reemplazos','Propuesta','Revisar y emitir','Decisión','Financiación','Viabilidad','Cierre'];
   Map<String,dynamic> info={};
   List<Map<String,dynamic>> seleccion=[];
+  Map<String,dynamic> resumenSeleccion={};
+  Map<String,dynamic> controlSeleccion={};
+  bool seleccionV3=false;
+  bool confirmadaV3=false;
+  List<Map<String,dynamic>> adicionales=[];
+  List<Map<String,dynamic>> adicionalesEvaluados=[];
+  Map<String,dynamic> clasificacion={};
+  bool evaluandoInversion=false, abriendoCatalogo=false;
+  String? errorInversion;
+  int _revisionInversion=0;
   bool cargando=true, trabajando=false;
   String? error;
   Uint8List? vistaPreviaBytes;
@@ -32,16 +47,31 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
   String? decisionElegida;
   String? errorDecision;
   final TextEditingController motivoDecision = TextEditingController();
-  String modalidad='recursos_propios',credito='no_aplica';
+  String modalidad='recursos_propios',credito='pendiente';
+  bool editarSimulacion=false;
   bool propiosConfirmados=false;
+  String? _formularioFinanciero;
+  static int? _importe(String t) {
+    if(!RegExp(r'^\d+$').hasMatch(t))return null;
+    final n=int.tryParse(t);return n!=null&&n>=0&&n<=1000000000000?n:null;
+  }
+  Map<String,dynamic> _registroDePropuesta(String lista,Map<String,dynamic>? propuesta){
+    if(propuesta==null)return {};
+    for(final r in _lista(info[lista])){
+      if('${r['id_propuesta']}'=='${propuesta['id_propuesta']}')return r;
+    }
+    return {};
+  }
   final TextEditingController observacion=TextEditingController();
   final TextEditingController propios=TextEditingController(text:'0');
   final TextEditingController solicitado=TextEditingController(text:'0');
   final TextEditingController aprobado=TextEditingController(text:'0');
-  final TextEditingController soporte=TextEditingController();
 
   int get idProceso=>_numero(widget.proceso['id_proceso']);
-  int get paso=>_numero(widget.proceso['paso_actual']).clamp(1,8).toInt();
+  int get pasoReal=>_numero(widget.proceso['paso_actual']).clamp(1,8).toInt();
+  bool get simulacionDisponible=>_numero(_mapa(info['proceso'])['id_proceso'])==idProceso&&_mapa(info['integracion_linix'])['simulacion_habilitada']==true;
+  Map<String,dynamic> get simulacion=>simulacionDisponible?_mapa(info['simulacion_linix']):{};
+  int get paso=>pasoReal==7&&!editarSimulacion&&simulacion['estado']=='viable_simulado'?8:pasoReal;
   static int _numero(dynamic x)=>x is num?x.toInt():int.tryParse('$x')??0;
   static String _texto(dynamic x,[String alt=''])=>x==null||x.toString().isEmpty?alt:x.toString();
   static Map<String,dynamic> _mapa(dynamic x)=>x is Map?Map<String,dynamic>.from(x):<String,dynamic>{};
@@ -51,6 +81,7 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
   @override void initState(){super.initState();WidgetsBinding.instance.addPostFrameCallback((_)=>_cargar());}
   @override void didUpdateWidget(covariant NegociacionIntegralPanel old){
     super.didUpdateWidget(old);
+    if(old.proceso['id_proceso']!=widget.proceso['id_proceso'])editarSimulacion=false;
     if(old.proceso['id_proceso']!=widget.proceso['id_proceso'] ||
       (old.proceso['paso_actual']!=widget.proceso['paso_actual'] && paso==5)) {
       decisionElegida=null;
@@ -62,15 +93,21 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
       WidgetsBinding.instance.addPostFrameCallback((_)=>_cargar());
     }
   }
-  @override void dispose(){motivoDecision.dispose();observacion.dispose();propios.dispose();solicitado.dispose();aprobado.dispose();soporte.dispose();super.dispose();}
+  @override void dispose(){motivoDecision.dispose();observacion.dispose();propios.dispose();solicitado.dispose();aprobado.dispose();super.dispose();}
   Future<void> _cargar() async {
     if(!mounted || idProceso<=0)return;
-    setState((){cargando=true;error=null;});
+    final procesoActual=idProceso;
+    _revisionInversion++;
+    setState((){cargando=true;error=null;evaluandoInversion=false;});
     try{
       final r=await FveNegociacionApi.solicitud(idProceso,'GET','');
       final a=await obtenerSeleccionFveApi(idProceso:idProceso);
-      if(!mounted)return;
-      setState((){info=r;seleccion=_lista(a['lineas']);});
+      if(!mounted||idProceso!=procesoActual)return;
+      final props=_lista(r['propuestas']);
+      final detalle=props.isEmpty?<String,dynamic>{}:_mapa(props.first['detalle']);
+      setState((){info=r;seleccion=_lista(a['lineas']);resumenSeleccion=_mapa(a['resumen']);controlSeleccion=_mapa(a['control_ra05']);seleccionV3=a['es_v3']==true;confirmadaV3=a['confirmado_v3']==true;
+        adicionales=_lista(detalle['lineas_adicionales']);adicionalesEvaluados=[];clasificacion={};errorInversion=null;});
+      if(paso==3&&seleccionV3&&confirmadaV3)await _evaluarAdicionales();
       if (paso == 4) {
         final propuestas = _lista(r['propuestas']);
         if (propuestas.isNotEmpty && propuestas.first['estado']=='borrador') {
@@ -82,14 +119,27 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
       } else if (vistaPreviaBytes != null || errorVistaPrevia != null) {
         setState(() { vistaPreviaBytes=null; vistaPreviaId=null; errorVistaPrevia=null; });
       }
-      if(paso==6 && propios.text=='0' && solicitado.text=='0') {
-        final props=_lista(r['propuestas']);
-        if(props.isNotEmpty) propios.text='${_numero(props.first['total_inversion'])}';
+      final actual=presentada;
+      final clave='$idProceso:$paso:${actual?['id_propuesta']}';
+      if(paso==6&&actual!=null&&_formularioFinanciero!=clave){
+        final f=_registroDePropuesta('financiaciones',actual);
+        modalidad=_texto(f['modalidad'],'recursos_propios');
+        propios.text=_texto(f['recursos_propios'],'${_numero(actual['total_inversion'])}');
+        solicitado.text=_texto(f['credito_solicitado'],'0');
+        observacion.text=_texto(f['observacion']);
       }
-      if(paso==7 && credito=='no_aplica') {
-        final fin=_lista(r['financiaciones']);
-        if(fin.isNotEmpty && _numero(fin.first['credito_solicitado'])>0) credito='pendiente';
+      if(pasoReal==7&&actual!=null){
+        final fin=_registroDePropuesta('financiaciones',actual);
+        final v=simulacion;
+        final usaCredito=_numero(fin['credito_solicitado'])>0;
+        credito=usaCredito?_texto(v['escenario'],'pendiente'):'no_aplica';
+        if(usaCredito&&!['pendiente','completo','parcial','rechazado'].contains(credito))credito='pendiente';
+        propiosConfirmados=v['recursos_propios_confirmados']==true;
+        aprobado.text=_texto(v['monto_credito_simulado'],'0');
+        observacion.clear();
       }
+      if(_formularioFinanciero!=clave&&paso==8)observacion.clear();
+      _formularioFinanciero=clave;
     }catch(e){if(mounted)setState(()=>error=e.toString());}
     finally{if(mounted)setState(()=>cargando=false);}
   }
@@ -99,37 +149,155 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
     try{
       await FveNegociacionApi.solicitud(idProceso,'POST',ruta,datos ?? {});
       if(!mounted)return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Operación guardada correctamente.')));
+      if(datos?['simulacion']==true)setState(()=>editarSimulacion=false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(datos?['simulacion']==true?'Escenario DEMO guardado. No es una operación financiera real.':'Operación guardada correctamente.')));
       await widget.onRefresh();
       if(mounted)await _cargar();
-    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
+    }catch(e){if(mounted){
+      if(ruta=='/presentar'&&paso==4)setState((){vistaPreviaBytes=null;errorVistaPrevia=e.toString();});
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));
+    }}
     finally{if(mounted)setState(()=>trabajando=false);}
   }
+  Future<void> _evaluarAdicionales() async {
+    final revision=++_revisionInversion;
+    final procesoActual=idProceso;
+    setState((){evaluandoInversion=true;errorInversion=null;clasificacion={};adicionalesEvaluados=[];});
+    try{
+      final r=await FveNegociacionApi.solicitud(procesoActual,'POST','/adicionales/evaluar',{'lineas_adicionales':adicionales});
+      if(!mounted||revision!=_revisionInversion||idProceso!=procesoActual||paso!=3)return;
+      setState((){adicionalesEvaluados=_lista(r['adicionales_evaluados']);clasificacion=_mapa(r['clasificacion_inversion']);});
+    }catch(e){if(mounted&&revision==_revisionInversion)setState(()=>errorInversion=e.toString());}
+    finally{if(mounted&&revision==_revisionInversion)setState(()=>evaluandoInversion=false);}
+  }
+  Map<String,String> _vinculosVerdes(){
+    final verdes=<String,String>{};
+    for(final l in seleccion){if(l['estado_ambiental']=='elegible'&&_numero(l['id_activo'])>0){
+      verdes['R:${l['id_activo']}']=_texto(l['nombre_producto'],_texto(l['activo_nombre'],'Activo'));}}
+    for(final l in adicionalesEvaluados){if(l['tipo_linea']=='expansion'&&l['estado_ambiental']=='elegible'){
+      verdes['E:${l['id_item']}']=_texto(l['producto_nombre'],'Equipo adicional');}}
+    return verdes;
+  }
+  Future<void> _editarAdicional([int? indice]) async{
+    if(trabajando||evaluandoInversion||abriendoCatalogo||!confirmadaV3)return;
+    final procesoActual=idProceso;
+    setState(()=>abriendoCatalogo=true);
+    try{
+      final r=await FveNegociacionApi.solicitud(procesoActual,'GET','/catalogo-adicional');
+      if(!mounted||idProceso!=procesoActual||paso!=3)return;
+      final linea=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>DialogoLineaAdicionalFve(
+        catalogo:_lista(r['productos']),verdes:_vinculosVerdes(),inicial:indice==null?null:adicionales[indice]));
+      if(linea==null||!mounted||idProceso!=procesoActual||paso!=3)return;
+      setState((){if(indice==null){adicionales.add(linea);}else{adicionales[indice]=linea;}});
+      await _evaluarAdicionales();
+    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
+    finally{if(mounted)setState(()=>abriendoCatalogo=false);}
+  }
+  String _tipoAdicional(dynamic t)=>switch(t){
+    'expansion'=>'Expansión','complementario'=>'Costo complementario','no_verde'=>'Producto no verde',_=>'Producto adicional'};
+  String _estadoAdicional(Map<String,dynamic> l){
+    if(l['clasificacion_inversion']=='verde')return 'Elegible · Sin ahorro por reemplazo';
+    if(l['clasificacion_inversion']=='complementario')return 'Complementario · Componente verde potencial';
+    if(l['clasificacion_inversion']=='no_verde')return 'No verde';
+    final pendientes=_mapa(l['evaluacion_v3'])['pendientes'];
+    final motivo=_texto(l['motivo_pendiente'],pendientes is List?pendientes.join('; '):'Revisa los datos del producto.');
+    final estado=_texto(l['estado_ambiental']);
+    return '${estado=='no_elegible'||estado=='fuera_alcance'?'No elegible':'Pendiente de evaluación'} · $motivo';
+  }
+  Widget _detalleAdicional(int i){
+    final l=adicionales[i];final f=i<adicionalesEvaluados.length?adicionalesEvaluados[i]:<String,dynamic>{};
+    final puedeEditar=!trabajando&&!evaluandoInversion&&!abriendoCatalogo;
+    final clas=_texto(f['clasificacion_inversion']);
+    final color=clas=='verde'||clas=='complementario'?Global.primary:clas=='no_verde'?Global.textSecondary:Colors.orange;
+    return Container(padding:const EdgeInsets.all(12),margin:const EdgeInsets.only(bottom:8),decoration:BoxDecoration(
+      color:Global.bg,borderRadius:BorderRadius.circular(12),border:Border.all(color:Global.textSecondary.withOpacity(.14))),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          CatalogProductPhoto(idItem:l['id_item'],nombre:_texto(f['producto_nombre'],'Producto'),width:72,height:72),
+          const SizedBox(width:10),
+          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(_tipoAdicional(l['tipo']),style:TextStyle(color:color,fontWeight:FontWeight.w600,fontSize:12)),
+          Text(_texto(f['producto_nombre'],'Producto #${l['id_item']}'),style:TextStyle(color:Global.text,fontWeight:FontWeight.w700,fontSize:15)),
+          if(f.isNotEmpty)Text('${_texto(f['proveedor_nombre'])} · ${l['cantidad']} unidad(es) · ${pesos(f['precio_unitario'])} por unidad',style:TextStyle(color:Global.textSecondary,fontSize:12)),
+          if(f.isNotEmpty)Text('Subtotal: ${pesos(f['subtotal'])}',style:TextStyle(color:Global.text,fontWeight:FontWeight.w700)),
+        ])),IconButton(tooltip:'Editar línea',onPressed:puedeEditar?()=>_editarAdicional(i):null,icon:const Icon(Icons.edit_outlined)),
+          IconButton(tooltip:'Quitar línea',onPressed:puedeEditar?(){setState(()=>adicionales.removeAt(i));_evaluarAdicionales();}:null,icon:const Icon(Icons.delete_outline))]),
+        if(l['tipo']=='expansion')Text('Espacio: ${l['espacio_instalacion']}',style:TextStyle(color:Global.textSecondary,fontSize:12)),
+        if(l['tipo']=='complementario')Text('Vinculado a: ${_vinculosVerdes()[l['vinculo_verde']]??'Activo pendiente'}',style:TextStyle(color:Global.textSecondary,fontSize:12)),
+        if(l['tipo']!='expansion')Text(_texto(l['justificacion']),style:TextStyle(color:Global.textSecondary,fontSize:12)),
+        if(f.isNotEmpty)Text(_estadoAdicional(f),style:TextStyle(color:color,fontSize:12,fontWeight:FontWeight.w600)),
+      ]));
+  }
+  Widget _resumenClasificacion([Map<String,dynamic>? datosClasificacion]){
+    final c=datosClasificacion??clasificacion;
+    final total=num.tryParse('${c['total_inversion']}')??0;
+    final datos=[['Activos verdes','activos_verdes',Global.primary],['Costos complementarios','costos_complementarios',const Color(0xFF8CAD4F)],
+      ['Activos no verdes','activos_no_verdes',Global.textSecondary],['Pendientes','pendientes',Colors.orange]];
+    return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      if(total>0) ClipRRect(borderRadius:BorderRadius.circular(6),child:SizedBox(height:12,child:Row(children:[
+        for(final d in datos) if(_numero(c[d[1]])>0) Expanded(flex:(_numero(c[d[1]])/total*10000).round().clamp(1,10000).toInt(),child:ColoredBox(color:d[2] as Color)),
+      ]))),
+      const SizedBox(height:10),
+      for(final d in datos) if(d[1]!='pendientes'||_numero(c[d[1]])>0) Padding(padding:const EdgeInsets.only(bottom:6),child:Row(children:[
+        Container(width:9,height:9,decoration:BoxDecoration(color:d[2] as Color,borderRadius:BorderRadius.circular(2))),const SizedBox(width:8),
+        Expanded(child:Text(d[0].toString(),style:TextStyle(color:Global.textSecondary,fontSize:13))),Text(pesos(c[d[1]]),style:TextStyle(color:Global.text,fontWeight:FontWeight.w700)),
+      ])),
+      Divider(color:Global.textSecondary.withOpacity(.18)),
+      Row(children:[Expanded(child:Text('Componente verde potencial',style:TextStyle(color:Global.text,fontWeight:FontWeight.w700))),
+        Text(pesos(c['componente_verde_potencial']),style:TextStyle(color:Global.primary,fontWeight:FontWeight.w800,fontSize:17))]),
+      const SizedBox(height:5),
+      Text('Clasificación de la propuesta. La cartera verde se determinará con la factura del proveedor y la financiación efectiva.',style:TextStyle(color:Global.textSecondary,fontSize:12)),
+    ]);
+  }
   Future<void> _volverSeleccion() async{
-    if(trabajando || seleccion.isEmpty)return;
+    if(trabajando || (seleccion.isEmpty&&!seleccionV3))return;
     setState(()=>trabajando=true);
     try{
       await guardarSeleccionFveApi(idProceso:idProceso,lineas:seleccion.map((l)=>{
         'id_activo':_numero(l['id_activo']),
         'id_item':l['id_item'] == null?null:_numero(l['id_item']),
         'cantidad':_numero(l['cantidad']),
-      }).toList());
+      }).toList(),sinReemplazos:seleccionV3&&seleccion.isEmpty);
       if(!mounted)return;
       await widget.onRefresh();
     }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
     finally{if(mounted)setState(()=>trabajando=false);}
   }
+  Widget _validacionEmision(Map<String,dynamic> detalle) {
+    final validacion=_mapa(detalle['validacion_emision']);
+    final control=_mapa(validacion['ra05']??detalle['control_ra05']);
+    final ahorro=_mapa(validacion['ra07']);
+    bool pendiente(String r)=>_mapa(control[r])['estado']=='requiere_revision'||(control['requiere_revision']==true&&!['energia','agua'].any((k)=>_mapa(control[k])['estado']=='requiere_revision'));
+    final fmt=NumberFormat('#,##0.##','es_CO');
+    String porcentaje(dynamic valor){final n=num.tryParse('$valor');return n==null?'': '${fmt.format(n)} %';}
+    String importe(dynamic valor){final n=num.tryParse('$valor');return n==null?'No disponible': '\$${fmt.format(n)}';}
+    return Container(width:double.infinity,padding:const EdgeInsets.all(14),
+      decoration:BoxDecoration(color:Global.primary.withOpacity(.055),borderRadius:BorderRadius.circular(12),border:Border.all(color:Global.primary.withOpacity(.22))),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[Icon(Icons.verified_outlined,color:Global.primary,size:20),const SizedBox(width:8),
+          Expanded(child:Text('Validación previa completada',style:TextStyle(color:Global.text,fontWeight:FontWeight.w700)))]),
+        const SizedBox(height:6),
+        Text('Selección, evaluación, precios y disponibilidad comprobados. Se verificarán nuevamente al emitir.',style:TextStyle(color:Global.textSecondary,fontSize:12)),
+        for(final r in ['energia','agua']) ...[
+          if(_mapa(control[r])['estado']!=null&&_mapa(control[r])['estado']!='no_aplica')
+            Padding(padding:const EdgeInsets.only(top:5),child:Text('RA-05 ${r=='energia'?'energía':'agua'}: ${pendiente(r)?'Ahorro estimado pendiente de validación técnica':_mapa(control[r])['estado']=='dentro_limite'?porcentaje(_mapa(control[r])['porcentaje'])+' · Dentro del umbral': 'Pendiente de datos'}',style:TextStyle(color:Global.text,fontSize:12))),
+          if(_mapa(ahorro[r])['estado']!=null&&_mapa(ahorro[r])['estado']!='no_aplica')
+            Padding(padding:const EdgeInsets.only(top:5),child:Text('RA-07 ${r=='energia'?'energía':'agua'}: ${pendiente(r)?'Ahorro estimado pendiente de validación técnica':_mapa(ahorro[r])['estado']=='calculado'?importe(_mapa(ahorro[r])['ahorro_cop_mes'])+'/mes · '+_texto(_mapa(_mapa(ahorro[r])['tarifa'])['mes_referencia']):'No disponible (datos pendientes)'}',style:TextStyle(color:Global.text,fontSize:12))),
+        ],
+      ]));
+  }
   Future<void> _actualizarVistaPrevia(Map<String,dynamic> propuesta) async {
     if (cargandoVistaPrevia || !mounted || paso!=4) return;
     final id=_numero(propuesta['id_propuesta']);
+    final procesoActual=idProceso;
     if (id<=0) return;
     setState(() { cargandoVistaPrevia=true; errorVistaPrevia=null; vistaPreviaBytes=null; vistaPreviaId=id; });
     try {
       final bytes=await FveNegociacionApi.vistaPreviaPdf(idProceso,id);
-      if (!mounted || paso!=4 || vistaPreviaId!=id) return;
+      if (!mounted || paso!=4 || vistaPreviaId!=id || idProceso!=procesoActual) return;
       setState(() => vistaPreviaBytes=bytes);
     } catch(e) {
-      if (mounted && paso==4 && vistaPreviaId==id) {
+      if (mounted && paso==4 && vistaPreviaId==id && idProceso==procesoActual) {
         setState(() => errorVistaPrevia=e.toString());
       }
     } finally {
@@ -164,6 +332,9 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
   Future<void> _registrarDecision() async {
     if(trabajando || cargando || !mounted || paso!=5) return;
     final elegida=decisionElegida;
+    final procesoRevisado=idProceso;
+    final propuestaRevisada=_numero(presentada?['id_propuesta']);
+    if(propuestaRevisada<=0)return;
     if(elegida==null || !['interesado','suspendido','desinteresado'].contains(elegida)) return;
     final motivo=motivoDecision.text.trim();
     if(elegida!='interesado' && motivo.isEmpty){
@@ -177,7 +348,7 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
     setState(()=>errorDecision=null);
     final nombre=elegida=='interesado' ? 'continuar' : elegida=='suspendido' ? 'esperar' : 'no continuar';
     final consecuencia=elegida=='interesado'
-      ? 'Al registrar esta respuesta se avanzará al paso 6.'
+      ? 'Se registrará el interés del cliente. El paso 6 corresponde a la planificación financiera, pendiente de reglas de negocio.'
       : elegida=='suspendido'
         ? 'La negociación quedará suspendida y podrá reanudarse.'
         : 'Se registrará el desistimiento de esta propuesta y el proceso pasará al cierre.';
@@ -192,16 +363,27 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
         ],
       ),
     );
-    if(confirmado!=true || !mounted || paso!=5) return;
-    await _accion('/decision',{'decision':elegida,'observacion':motivo});
+    if(confirmado!=true || !mounted || paso!=5 || idProceso!=procesoRevisado) return;
+    await _accion('/decision',{'id_propuesta':propuestaRevisada,'decision':elegida,'observacion':motivo});
+  }
+
+  bool _decisionReanudada(int idPropuesta){
+    if(idPropuesta<=0)return false;
+    for(final evento in _lista(info['historial'])){
+      if(_numero(_mapa(evento['detalle'])['id_propuesta'])!=idPropuesta)continue;
+      if(evento['accion']=='NEGOCIACION_REANUDADA')return true;
+      if(evento['accion']=='DECISION_CLIENTE')return false;
+    }
+    return false;
   }
 
   Future<void> _reanudarDecision() async {
     if(trabajando || !mounted || paso!=5)return;
-    await _accion('/reanudar');
+    final propuestaRevisada=_numero(presentada?['id_propuesta']);
+    if(propuestaRevisada<=0)return;
+    await _accion('/reanudar',{'id_propuesta':propuestaRevisada});
     if(!mounted)return;
-    final eventos=_lista(info['historial']);
-    if(eventos.isNotEmpty && eventos.first['accion']=='NEGOCIACION_REANUDADA'){
+    if(_decisionReanudada(propuestaRevisada)){
       setState((){
         decisionElegida=null;
         errorDecision=null;
@@ -234,26 +416,37 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
   Widget _campo(TextEditingController c,String titulo,{bool numerico=false})=>
     TextField(controller:c,keyboardType:numerico?TextInputType.number:TextInputType.text,
       decoration:InputDecoration(labelText:titulo,isDense:true,border:const OutlineInputBorder()));
-  Widget _menu(String titulo,String valor,List<String> opciones,ValueChanged<String?> cambio)=>
-    DropdownButtonFormField<String>(value:valor,isExpanded:true,
-      decoration:InputDecoration(labelText:titulo,isDense:true,border:const OutlineInputBorder()),
-      items:opciones.map((e)=>DropdownMenuItem<String>(value:e,child:Text(e.replaceAll('_',' ')))).toList(),
-      onChanged:trabajando?null:cambio);
+  Widget _campoImporte(TextEditingController c,String titulo,{bool editable=true,ValueChanged<String>? onChanged})=>
+    TextField(controller:c,readOnly:!editable||trabajando,
+      keyboardType:TextInputType.number,inputFormatters:[TextInputFormatter.withFunction((oldValue,newValue)=>RegExp(r'^\d{0,13}$').hasMatch(newValue.text)?newValue:oldValue)],
+      onChanged:onChanged,decoration:InputDecoration(labelText:titulo,isDense:true,border:const OutlineInputBorder()));
+  Widget _resumenPropuestaFinanciera(Map<String,dynamic>? actual){
+    final c=_mapa(_mapa(actual?['detalle'])['clasificacion_inversion']);
+    return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text('Propuesta V${actual?['numero_version']} · Inversión ${pesos(actual?['total_inversion'])}',style:TextStyle(color:Global.text,fontWeight:FontWeight.w700)),
+      if(c.isNotEmpty)...[const SizedBox(height:10),_resumenClasificacion(c)],
+      const SizedBox(height:12),
+    ]);
+  }
+  ColorScheme get _coloresOpciones => Theme.of(context).colorScheme.copyWith(
+    primary:Global.primary,onSurface:Global.text,
+    onSurfaceVariant:Global.textSecondary,surface:Global.container);
 
   Widget _pasos() => LayoutBuilder(builder:(context,c){
     return SingleChildScrollView(scrollDirection:Axis.horizontal,child:SizedBox(
       width:c.maxWidth<740?740:c.maxWidth,
       child:Row(children:List.generate(8,(index){
         final n=index+1,hecho=n<paso,actual=n==paso;
-        final color=n<=paso?Global.primary:Global.textSecondary;
+        final esDemo=pasoReal==7&&simulacionDisponible&&n>=7;
+        final color=esDemo?Colors.orange.shade800:n<=paso?Global.primary:Global.textSecondary;
         return Expanded(child:Column(mainAxisSize:MainAxisSize.min,children:[
           Row(children:[Expanded(child:Divider(color:index==0?Colors.transparent:color.withOpacity(.35))),
-            CircleAvatar(radius:13,backgroundColor:hecho?Global.primary:Global.container,
+            CircleAvatar(radius:13,backgroundColor:hecho?color:Global.container,
               child:hecho?const Icon(Icons.check,color:Colors.white,size:14):
                 Text('$n',style:TextStyle(color:color,fontSize:12,fontWeight:actual?FontWeight.bold:FontWeight.normal))),
             Expanded(child:Divider(color:index==7?Colors.transparent:color.withOpacity(.35)))]),
           const SizedBox(height:5),
-          Text(etiquetas[index],style:TextStyle(color:color,fontSize:10,fontWeight:actual?FontWeight.bold:FontWeight.normal),
+          Text(esDemo?(n==7?'Viabilidad DEMO':'Cierre DEMO'):etiquetas[index],style:TextStyle(color:color,fontSize:10,fontWeight:actual?FontWeight.bold:FontWeight.normal),
             maxLines:1,overflow:TextOverflow.ellipsis),
         ]));
       }))));
@@ -266,15 +459,19 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
     final subtotal=listaOriginal?(num.tryParse('$precio')??0)*cantidad:l['subtotal'];
     final proveedor=_texto(listaOriginal?l['nombre_proveedor']:l['proveedor_nombre'],'Proveedor sin registrar');
     final ahorro=l['ahorro_estimado_anual'];
+    final control=_mapa(_mapa(ultima?['detalle'])['control_ra05']);
+    final recurso=_texto(l['unidad_ahorro'])=='kWh/anio'?'energia':'agua';
+    final pendiente=_mapa(control[recurso])['estado']=='requiere_revision'||(control['requiere_revision']==true&&!['energia','agua'].any((k)=>_mapa(control[k])['estado']=='requiere_revision'));
     return Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Column(
       crossAxisAlignment:CrossAxisAlignment.start,children:[
+        if(l['id_item'] != null) ...[CatalogProductPhoto(idItem:l['id_item'],nombre:hacia,height:105),const SizedBox(height:8)],
         Text('$desde  →  $hacia',style:TextStyle(fontWeight:FontWeight.w600,color:Global.text)),
         Text('Proveedor: $proveedor',style:TextStyle(color:Global.textSecondary,fontSize:12)),
         Text('$cantidad unidad(es) · ${pesos(precio)} por unidad · Subtotal ${pesos(subtotal)}',
           style:TextStyle(color:Global.textSecondary,fontSize:12)),
         if(!listaOriginal) Text('Estado ambiental: ${_texto(l['estado_ambiental'],'pendiente_dato')}',
           style:TextStyle(color:Global.textSecondary,fontSize:12)),
-        if(ahorro!=null && !listaOriginal) Text('Ahorro técnico estimado anual: $ahorro ${_texto(l['unidad_ahorro'])}',
+        if(ahorro!=null && !listaOriginal && !pendiente) Text('Ahorro técnico estimado anual: $ahorro ${_texto(l['unidad_ahorro'])}',
           style:TextStyle(color:Global.textSecondary,fontSize:12)),
       ]));
   }
@@ -294,6 +491,8 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
       int elegibles = 0;
       int pendientesElegibilidad = 0;
       final beneficios = <Map<String,String>>[];
+      bool pendienteRA05(String r)=>_mapa(controlSeleccion[r])['estado']=='requiere_revision'||(controlSeleccion['requiere_revision']==true&&!['energia','agua'].any((k)=>_mapa(controlSeleccion[k])['estado']=='requiere_revision'));
+      final alertaRA05=seleccionV3&&['energia','agua'].any(pendienteRA05);
 
       for(final l in items){
         final cantidad = _numero(l['cantidad']) <= 0 ? 1 : _numero(l['cantidad']);
@@ -301,14 +500,21 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
         final subtotal = num.tryParse('${l['subtotal']}');
         totalEstimado += subtotal != null && subtotal > 0 ? subtotal : precioBase * cantidad;
         if(l['id_item'] != null){
-          equiposConProducto++;
+          equiposConProducto+=cantidad;
         }else{
           pendientesSeleccion++;
         }
         final ahorro = num.tryParse(_texto(l['ahorro_estimado_anual']));
         final unidad = _texto(l['unidad_ahorro']);
         final estado = _texto(l['estado_ambiental']).toLowerCase();
-        if(estado == 'elegible' && ahorro != null && ahorro.isFinite && ahorro > 0 && unidad.isNotEmpty){
+        if(estado == 'elegible' && seleccionV3){
+          final m=_mapa(l['metricas']);
+          for(final dato in [['reduccion_energia','kWh/mes'],['reduccion_agua','m³/mes']]){
+            if(pendienteRA05(dato[0]=='reduccion_energia'?'energia':'agua'))continue;
+            final val=num.tryParse('${m[dato[0]]}');
+            if(val!=null&&val.isFinite&&val>0)beneficios.add({'titulo':_texto(l['activo_nombre'],'Activo'),'valor':'${NumberFormat('#,##0.##','es_CO').format(val)} ${dato[1]}'});
+          }
+        }else if(estado == 'elegible' && ahorro != null && ahorro.isFinite && ahorro > 0 && unidad.isNotEmpty){
           beneficios.add({
             'titulo': _texto(l['activo_nombre'],'Activo'),
             'valor': '$ahorro $unidad',
@@ -316,8 +522,14 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
         }
         if(estado == 'elegible'){
           elegibles++;
-        }else if(estado.isEmpty || estado == 'pendiente' || estado == 'pendiente_dato'){
+        }else{
           pendientesElegibilidad++;
+        }
+      }
+
+      for(final l in adicionalesEvaluados){
+        if(l['tipo_linea']=='expansion'){
+          if(l['estado_ambiental']=='elegible'){elegibles++;}else{pendientesElegibilidad++;}
         }
       }
 
@@ -360,6 +572,12 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
         );
       }
 
+      String importeRecurso(Map<String,dynamic> l,String recurso) {
+        final valor=_mapa(_mapa(l['ra07'])[recurso])['ahorro_cop_mes'];
+        if(valor is! num || !valor.isFinite) return 'No disponible';
+        return '\$${NumberFormat('#,##0.##','es_CO').format(valor)}';
+      }
+
       Widget resumenIntervencion(Map<String,dynamic> l) {
         final cantidad = _numero(l['cantidad']) <= 0 ? 1 : _numero(l['cantidad']);
         final precioBase = num.tryParse('${l['precio_base']}') ?? num.tryParse('${l['precio_unitario']}') ?? 0;
@@ -379,6 +597,7 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
             Text(_texto(l['activo_nombre'],'Activo del diagnóstico'),
               style: TextStyle(color: Global.text, fontSize: 15, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
+            if(tieneProducto) ...[CatalogProductPhoto(idItem:l['id_item'],nombre:_texto(l['nombre_producto'],'Producto'),height:110),const SizedBox(height:8)],
             Text(tieneProducto ? _texto(l['nombre_producto'],'Producto seleccionado') : 'Sin tecnología seleccionada',
               style: TextStyle(color: Global.textSecondary, fontSize: 13, height: 1.3)),
             const SizedBox(height: 10),
@@ -388,6 +607,11 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
               Text('Cantidad: $cantidad', style: TextStyle(color: Global.textSecondary, fontSize: 12)),
               Text('Inversión estimada: ${pesos(valor)}',
                 style: TextStyle(color: Global.text, fontSize: 12, fontWeight: FontWeight.w700)),
+              if(seleccionV3&&!alertaRA05) Text('Ahorro mensual: ${_mapa(l['metricas'])['ahorro_economico_mensual']==null?'No disponible':pesos(_mapa(l['metricas'])['ahorro_economico_mensual'])}',style:TextStyle(color:Global.primary,fontSize:12,fontWeight:FontWeight.w600)),
+              if(seleccionV3&&alertaRA05&&l['estado_ambiental']=='elegible')
+                for(final r in ['energia','agua'])
+                  if(!pendienteRA05(r)&&_mapa(l['ra07'])[r] is Map)
+                    Text('Ahorro mensual de ${r=='energia'?'energía':'agua'}: ${importeRecurso(l,r)}',style:TextStyle(color:Global.primary,fontSize:12,fontWeight:FontWeight.w600)),
             ]),
           ]),
         );
@@ -399,11 +623,26 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
         Text('Aquí se consolida la inversión estimada y la justificación básica de la intervención antes de generar el borrador en PDF.',
           style: TextStyle(color: Global.textSecondary, fontSize: 13, height: 1.35)),
         const SizedBox(height:14),
+        if(alertaRA05) ...[
+          Container(width:double.infinity,padding:const EdgeInsets.all(14),
+            decoration:BoxDecoration(color:Global.container,borderRadius:BorderRadius.circular(12),border:Border.all(color:Colors.orange.withOpacity(.65))),
+            child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              const Icon(Icons.warning_amber_rounded,color:Colors.orange),const SizedBox(width:10),
+              Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                for(final r in ['energia','agua']) if(pendienteRA05(r))
+                  Text('${r=='energia'?'Energía':'Agua'}: Ahorro estimado pendiente de validación técnica.',style:const TextStyle(color:Colors.orange,fontWeight:FontWeight.w700)),
+                const SizedBox(height:4),
+                Text('La propuesta comercial puede continuar.',style:TextStyle(color:Global.text,fontSize:12)),
+              ])),
+            ])),
+          const SizedBox(height:12),
+        ],
         Wrap(spacing:12, runSpacing:12, children:[
-          indicador('Inversión estimada', pesos(totalEstimado), detalle:'Suma de los productos seleccionados con precio vigente de catálogo.'),
-          indicador('Equipos por intervenir', '$equiposConProducto', detalle: pendientesSeleccion > 0 ? '$pendientesSeleccion pendiente(s) de selección.' : 'Todos los equipos tienen tecnología propuesta.'),
+          indicador('Inversión estimada', seleccionV3&&clasificacion.isNotEmpty?pesos(clasificacion['total_inversion']):adicionales.isEmpty?pesos(totalEstimado):'Pendiente', detalle:'Suma de los productos y costos incluidos, con precio vigente de catálogo.'),
+          if(seleccionV3&&!alertaRA05) indicador('Ahorro mensual de reemplazos',resumenSeleccion['ahorro_economico_mensual']==null?'No disponible':pesos(resumenSeleccion['ahorro_economico_mensual'])),
+          indicador(seleccionV3?'Unidades a reemplazar':'Equipos por intervenir', '$equiposConProducto', detalle: pendientesSeleccion > 0 ? '$pendientesSeleccion pendiente(s) de selección.' : seleccionV3?'No incluye las unidades de expansión.':'Todos los equipos tienen tecnología propuesta.'),
           indicador('Beneficio ambiental',
-            beneficios.isEmpty ? 'Sin cálculo disponible' :
+            beneficios.isEmpty ? (alertaRA05?'Pendiente de validación técnica':'Sin cálculo disponible') :
               (beneficios.length == 1 ? beneficios.first['valor']! : '${beneficios.length} ahorros estimados'),
             detalle: beneficios.isEmpty
               ? 'No hay datos de ahorro en la selección recibida. No significa que el beneficio sea cero.'
@@ -414,10 +653,19 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
         ]),
         bloque('Resumen de las intervenciones',[
           if(items.isEmpty)
-            Text('Todavía no hay productos confirmados para esta propuesta.', style: TextStyle(color: Global.textSecondary))
+            Text(seleccionV3&&confirmadaV3?'Sin reemplazos incluidos. Agrega los equipos de expansión en la siguiente sección.':'Todavía no hay productos confirmados para esta propuesta.', style: TextStyle(color: Global.textSecondary))
           else
             for(final l in items) resumenIntervencion(l),
         ]),
+        if(seleccionV3) bloque('Expansión y productos adicionales',[
+          Text('Agrega equipos para ampliar el negocio, costos necesarios de instalación o productos no verdes del proyecto. Se guardan al generar el borrador.',style:TextStyle(color:Global.textSecondary,fontSize:13)),
+          const SizedBox(height:10),
+          for(int i=0;i<adicionales.length;i++) _detalleAdicional(i),
+          if(evaluandoInversion||abriendoCatalogo)const LinearProgressIndicator(),
+          if(errorInversion!=null)Wrap(crossAxisAlignment:WrapCrossAlignment.center,children:[Text(errorInversion!,style:const TextStyle(color:Colors.red)),TextButton(onPressed:()=>_evaluarAdicionales(),child:const Text('Reintentar'))]),
+          OutlinedButton.icon(onPressed:!confirmadaV3||trabajando||abriendoCatalogo||evaluandoInversion?null:()=>_editarAdicional(),icon:const Icon(Icons.add),label:const Text('Añadir producto o costo')),
+        ]),
+        if(seleccionV3&&clasificacion.isNotEmpty) bloque('Clasificación de la inversión',[_resumenClasificacion()]),
         bloque('Impacto ambiental esperado',[
           if(beneficios.isEmpty)
             Text('Aún no hay ahorros técnicos consolidados para mostrar en este paso. El borrador mantendrá estos datos como pendientes cuando no exista soporte.',
@@ -452,10 +700,12 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
             style: TextStyle(color: Global.textSecondary, fontSize: 13, height: 1.35)),
         ]),
         const SizedBox(height:12),
+        if(seleccionV3 && !confirmadaV3) Text('Vuelve a editar y confirmar la selección para vincular su evaluación V3.',style:TextStyle(color:Global.textSecondary,fontSize:12)),
+        if(seleccionV3&&clasificacion.isNotEmpty&&clasificacion['puede_confirmarse']!=true) Text('Incluye al menos un activo verde elegible y resuelve los productos adicionales pendientes.',style:const TextStyle(color:Colors.orange,fontSize:12)),
         _campo(observacion,'Observación (opcional)'),const SizedBox(height:10),
         Wrap(spacing:10,runSpacing:8,children:[
           _boton('Editar selección',_volverSeleccion,principal:false),
-          _boton('Generar borrador',()=>_accion('/propuesta',{'observacion':observacion.text})),
+          _boton('Generar borrador',seleccionV3&&(!confirmadaV3||evaluandoInversion||abriendoCatalogo||clasificacion['puede_confirmarse']!=true)?null:()=>_accion('/propuesta',{'observacion':observacion.text,if(seleccionV3)'lineas_adicionales':adicionales})),
         ])
       ]);
     }
@@ -481,6 +731,7 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
           const SizedBox(height:8),
           if(tieneBorrador) _boton('Reintentar vista previa',()=>_actualizarVistaPrevia(prop!),principal:false),
         ] else if(bytes!=null && vistaPreviaId==_numero(prop?['id_propuesta'])) ...[
+          if(d['referencia_evaluacion_v3']!=null) ...[_validacionEmision(d),const SizedBox(height:12)],
           SizedBox(
             height:(MediaQuery.sizeOf(context).height*0.74).clamp(520.0,860.0).toDouble(),
             child:_modalPresentacionAbierto
@@ -502,7 +753,7 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
           _boton('Actualizar vista previa',tieneBorrador && !cargandoVistaPrevia
             ? ()=>_actualizarVistaPrevia(prop!) : null,principal:false),
           _boton('Presentar y generar PDF definitivo',
-            tieneBorrador && !cargandoVistaPrevia && vistaPreviaBytes!=null
+            tieneBorrador && !cargandoVistaPrevia && vistaPreviaBytes!=null && vistaPreviaId==_numero(prop?['id_propuesta']) && errorVistaPrevia==null
               ? _confirmarPresentacion : null),
         ]),
         const SizedBox(height:8),
@@ -511,48 +762,17 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
       ]);
     }
     if(paso==5){
-      final decisiones=_lista(info['decisiones']);
-      final eventos=_lista(info['historial']);
-      final reanudada=eventos.isNotEmpty && eventos.first['accion']=='NEGOCIACION_REANUDADA';
-      final suspendida=decisiones.isNotEmpty && decisiones.first['decision']=='suspendido' && !reanudada;
+      final idPropuesta=_numero(actual?['id_propuesta']);
+      final decisionActual=_registroDePropuesta('decisiones',actual);
+      final reanudada=_decisionReanudada(idPropuesta);
+      final suspendida=decisionActual['decision']=='suspendido' && !reanudada;
       final seleccion=decisionElegida;
       final requiereMotivo=seleccion=='suspendido' || seleccion=='desinteresado';
       final explicacion=seleccion=='interesado'
-        ? 'Al registrar esta respuesta se avanzará al paso 6'
+        ? 'El interés quedará registrado. La financiación continúa como prototipo, pendiente de reglas de negocio.'
         : seleccion=='suspendido'
           ? 'La negociación permanecerá en este paso hasta que se reanude.'
           : 'Se registrará el desistimiento y el proceso pasará al cierre.';
-
-      Widget opcion(String valor,String titulo,String descripcion){
-        final activo=seleccion==valor;
-        return InkWell(
-          onTap:trabajando?null:()=>setState((){
-            decisionElegida=valor;
-            errorDecision=null;
-          }),
-          borderRadius:BorderRadius.circular(12),
-          child:AnimatedContainer(
-            duration:const Duration(milliseconds:160),
-            constraints:const BoxConstraints(minHeight:104),
-            padding:const EdgeInsets.all(15),
-            decoration:BoxDecoration(
-              color:activo?Global.primary.withOpacity(.07):Global.container,
-              borderRadius:BorderRadius.circular(12),
-              border:Border.all(color:activo?Global.primary:Global.textSecondary.withOpacity(.23),width:activo?1.8:1),
-            ),
-            child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              Icon(activo?Icons.radio_button_checked:Icons.radio_button_unchecked,
-                color:activo?Global.primary:Global.textSecondary,size:22),
-              const SizedBox(width:11),
-              Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-                Text(titulo,style:TextStyle(color:Global.text,fontSize:14,fontWeight:FontWeight.w700)),
-                const SizedBox(height:6),
-                Text(descripcion,style:TextStyle(color:Global.textSecondary,fontSize:12.5,height:1.35)),
-              ])),
-            ]),
-          ),
-        );
-      }
 
       return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text('Decisión del cliente',style:TextStyle(color:Global.text,fontSize:20,fontWeight:FontWeight.w800)),
@@ -603,27 +823,12 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
           Text('Selecciona la respuesta manifestada por el cliente.',
             style:TextStyle(color:Global.textSecondary,fontSize:13)),
           const SizedBox(height:15),
-          LayoutBuilder(builder:(ctx,limites){
-            final alternativas=[
-              opcion('interesado','Desea continuar','Quiere avanzar hacia el análisis de financiación.'),
-              opcion('suspendido','Prefiere esperar','Necesita más tiempo antes de tomar una decisión.'),
-              opcion('desinteresado','No desea continuar','Decidió no seguir adelante con esta propuesta.'),
-            ];
-            if(limites.maxWidth>=850){
-              return Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-                for(final tarjeta in alternativas)...[
-                  Expanded(child:tarjeta),
-                  if(tarjeta!=alternativas.last)const SizedBox(width:12),
-                ],
-              ]);
-            }
-            return Column(children:[
-              for(final tarjeta in alternativas)...[
-                SizedBox(width:double.infinity,child:tarjeta),
-                if(tarjeta!=alternativas.last)const SizedBox(height:10),
-              ],
-            ]);
-          }),
+          SelectorOpcionesFve(valor:seleccion,colores:_coloresOpciones,
+            opciones:const {'interesado':'Desea continuar','suspendido':'Prefiere esperar','desinteresado':'No desea continuar'},
+            descripciones:const {'interesado':'Manifiesta interés en continuar con la propuesta.',
+              'suspendido':'Necesita más tiempo antes de tomar una decisión.',
+              'desinteresado':'Decidió no seguir adelante con esta propuesta.'},
+            onChanged:trabajando?null:(valor)=>setState((){decisionElegida=valor;errorDecision=null;})),
           if(seleccion!=null)...[
             const SizedBox(height:18),
             if(seleccion!='interesado') ...[
@@ -664,76 +869,128 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
     }
     if(paso==6){
       final total=_numero(actual?['total_inversion']);
+      final rp=_importe(propios.text),cs=_importe(solicitado.text);
+      final valida=actual!=null&&rp!=null&&cs!=null&&rp+cs==total&&
+        (modalidad=='mixta'?rp>0&&cs>0:modalidad=='recursos_propios'?rp==total&&cs==0:rp==0&&cs==total);
       return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Inversión de la propuesta: ${pesos(total)}',style:TextStyle(color:Global.text,fontWeight:FontWeight.w600)),
+        _resumenPropuestaFinanciera(actual),
+        const Text('Plan de financiación previsto. No es una solicitud radicada ni una aprobación de crédito.',style:TextStyle(fontSize:12)),
         const SizedBox(height:12),
-        _menu('Modalidad',modalidad,['recursos_propios','credito_finanfuturo','mixta'],(x){
+        SelectorOpcionesFve(valor:modalidad,colores:_coloresOpciones,
+          decoration:const InputDecoration(labelText:'Modalidad',isDense:true,border:OutlineInputBorder()),
+          opciones:const {'recursos_propios':'Recursos propios','credito_finanfuturo':'Crédito Finanfuturo','mixta':'Financiación mixta'},
+          descripciones:const {'recursos_propios':'Cubrir la inversión con recursos propios.',
+            'credito_finanfuturo':'Cubrir la inversión mediante crédito Finanfuturo.',
+            'mixta':'Combinar recursos propios y crédito.'},
+          onChanged:trabajando?null:(x){
           setState(() {modalidad=x??modalidad;
             if(modalidad=='recursos_propios'){propios.text='$total';solicitado.text='0';}
             if(modalidad=='credito_finanfuturo'){propios.text='0';solicitado.text='$total';}
+            if(modalidad=='mixta'&&(_importe(propios.text)==0||_importe(solicitado.text)==0)){propios.clear();solicitado.clear();}
           });
         }),
-        const SizedBox(height:8),_campo(propios,'Recursos propios (COP)',numerico:true),
-        const SizedBox(height:8),_campo(solicitado,'Crédito solicitado (COP)',numerico:true),
+        const SizedBox(height:8),_campoImporte(propios,'Recursos propios previstos (COP)',editable:modalidad=='mixta',onChanged:(t){
+          setState((){final v=_importe(t);solicitado.text=v!=null&&v<=total?'${total-v}':'';});
+        }),
+        const SizedBox(height:8),_campoImporte(solicitado,'Crédito requerido (COP)',editable:false),
+        const SizedBox(height:8),
+        if(!valida)Text('Los montos deben cubrir el total. La modalidad mixta requiere aportes de ambas fuentes.',style:const TextStyle(color:Colors.orange)),
+        if(valida)Text('Total previsto por la modalidad: ${pesos(total)}',style:TextStyle(color:Global.primary,fontWeight:FontWeight.w600)),
         const SizedBox(height:8),_campo(observacion,'Observación (opcional)'),
         const SizedBox(height:10),
-        _boton('Guardar financiación',()=>_accion('/financiacion',{
-          'modalidad':modalidad,'recursos_propios':_numero(propios.text),
-          'credito_solicitado':_numero(solicitado.text),'observacion':observacion.text,
+        _boton('Guardar plan de financiación',!valida?null:()=>_accion('/financiacion',{
+          'modalidad':modalidad,'recursos_propios':rp,'credito_solicitado':cs,'observacion':observacion.text,
         })),
       ]);
     }
     if(paso==7){
-      final f=_lista(info['financiaciones']);
-      final financiacion=f.isEmpty?<String,dynamic>{}:f.first;
-      final usaCredito=_numero(financiacion['credito_solicitado'])>0;
-      final resultado=_lista(info['viabilidades']);
-      final ultimo=resultado.isNotEmpty?resultado.first:<String,dynamic>{};
+      final fin=_registroDePropuesta('financiaciones',actual);
+      final solicitadoMonto=_numero(fin['credito_solicitado']);
+      final propiosMonto=_numero(fin['recursos_propios']);
+      final usaCredito=solicitadoMonto>0;
+      final parcial=_importe(aprobado.text);
+      final escenario=usaCredito?credito:'no_aplica';
+      final monto=escenario=='completo'?solicitadoMonto:escenario=='parcial'?(parcial??0):0;
+      final valida=fin.isNotEmpty&&(!usaCredito||escenario!='parcial'||(parcial!=null&&parcial>0&&parcial<solicitadoMonto));
+      final sim=simulacion;
+      final falta=propiosMonto+solicitadoMonto-(propiosConfirmados?propiosMonto:0)-monto;
       return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Modalidad: ${_texto(financiacion['modalidad']).replaceAll('_',' ')}',style:TextStyle(color:Global.text,fontWeight:FontWeight.w600)),
+        _resumenPropuestaFinanciera(actual),
+        Text('Integración con Linix · Próximamente',style:TextStyle(color:Global.primary,fontWeight:FontWeight.w700,fontSize:16)),
+        const SizedBox(height:6),
+        const Text('El resultado crediticio real estará disponible cuando se integre Linix. No se registran aprobaciones desde Finanzas Verdes.'),
         const SizedBox(height:8),
-        CheckboxListTile(contentPadding:EdgeInsets.zero,dense:true,
-          value:propiosConfirmados,title:const Text('Cliente confirma disponer de recursos propios (declarativo)'),
-          onChanged:trabajando?null:(x)=>setState(()=>propiosConfirmados=x??false)),
-        if(usaCredito)...[
-          const SizedBox(height:8),_menu('Resultado crediticio',credito,['pendiente','aprobado','rechazado'],
-            (x)=>setState(()=>credito=x??credito)),
-          const SizedBox(height:8),_campo(aprobado,'Monto crédito aprobado (COP)',numerico:true),
-          const SizedBox(height:8),_campo(soporte,'Referencia de soporte de aprobación'),
+        Text('Crédito requerido: ${pesos(solicitadoMonto)} · Resultado real: no disponible'),
+        if(simulacionDisponible&&fin.isNotEmpty)...[
+          const Divider(),
+          Text('Simulador de viabilidad · SOLO DEMO',style:TextStyle(color:Global.primary,fontWeight:FontWeight.w700,fontSize:16)),
+          const Text('Escenario ficticio. No proviene de Linix ni acredita recursos propios, aprobación o desembolso.',style:TextStyle(fontSize:12)),
+          if(propiosMonto>0)CheckboxListTile(contentPadding:EdgeInsets.zero,value:propiosConfirmados,
+            title:const Text('Simular disponibilidad de recursos propios'),
+            onChanged:trabajando?null:(x)=>setState(()=>propiosConfirmados=x==true)),
+          if(usaCredito)...[
+            const SizedBox(height:8),
+            SelectorOpcionesFve(valor:['pendiente','completo','parcial','rechazado'].contains(credito)?credito:'pendiente',
+              colores:_coloresOpciones,
+              decoration:const InputDecoration(labelText:'Escenario ficticio de crédito',border:OutlineInputBorder()),
+              opciones:const {'pendiente':'Sin respuesta simulada','completo':'Aprobación completa simulada',
+                'parcial':'Aprobación parcial simulada','rechazado':'Rechazo simulado'},
+              onChanged:trabajando?null:(x)=>setState((){credito=x??'pendiente';aprobado.text='0';})),
+            if(escenario=='parcial')...[
+              const SizedBox(height:8),_campoImporte(aprobado,'Monto parcial ficticio (COP)',onChanged:(_)=>setState((){})),
+              if(!valida)const Text('Indica un monto positivo inferior al crédito requerido.',style:TextStyle(color:Colors.orange)),
+            ],
+          ],
+          const SizedBox(height:10),
+          Text('Recursos propios simulados: ${pesos(propiosConfirmados?propiosMonto:0)}'),
+          Text('Crédito simulado: ${pesos(monto)}'),
+          if(valida)Text('Monto pendiente por cubrir (simulado): ${pesos(falta)}',style:TextStyle(color:falta==0?Global.primary:Colors.orange,fontWeight:FontWeight.w700)),
+          const SizedBox(height:10),
+          Wrap(spacing:10,runSpacing:8,children:[
+            _boton('Ejecutar simulación',!valida?null:()=>_accion('/viabilidad',{
+              'simulacion':true,'escenario':escenario,'recursos_propios_confirmados':propiosMonto>0&&propiosConfirmados,
+              if(escenario=='parcial')'monto_parcial':parcial,
+            })),
+            if(sim['puede_reformular']==true&&sim['finalizada']!=true)
+              _boton('Reformular propuesta (DEMO)',()=>_accion('/reformular',{'simulacion':true}),principal:false),
+          ]),
+          if(sim.isNotEmpty)...[
+            const SizedBox(height:8),
+            Text('Última simulación guardada: ${pesos(_mapa(sim['cobertura_simulada'])['faltante'])} pendientes. La reformulación utiliza este escenario guardado.',style:TextStyle(color:Global.textSecondary,fontSize:12)),
+          ],
         ],
-        const SizedBox(height:8),_campo(observacion,'Observación'),
-        const SizedBox(height:10),
-        Wrap(spacing:10,runSpacing:8,children:[
-          _boton('Registrar viabilidad',()=>_accion('/viabilidad',{
-            'recursos_propios_confirmados':propiosConfirmados,
-            'estado_credito':usaCredito?credito:'no_aplica',
-            'monto_credito_aprobado':usaCredito?_numero(aprobado.text):0,
-            'referencia_soporte':soporte.text,'observacion':observacion.text,
-          })),
-          if(ultimo['estado']=='no_viable')
-            _boton('Reformular propuesta',()=>_accion('/reformular',{'observacion':observacion.text}),principal:false),
-        ]),
-        const SizedBox(height:8),
-        const Text('El registro no aprueba créditos. Solo Administración puede registrar una aprobación crediticia sustentada.',style:TextStyle(fontSize:12)),
       ]);
     }
     if(paso==8){
       if(cierre!=null){
-        final nombre=cierre?['tipo_cierre']=='aceptada'?'Negociación aceptada':'Negociación desistida';
+        final nombre=cierre?['tipo_cierre']=='aceptada'?'Negociación aceptada (registro anterior a la integración)':'Negociación desistida';
         return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(nombre,style:TextStyle(color:Global.text,fontSize:17,fontWeight:FontWeight.bold)),
-          if(actual!=null) _boton('Descargar propuesta aceptada',()=>_descargar(actual),principal:false),
+          if(actual!=null)_resumenPropuestaFinanciera(actual),
+          if(cierre?['tipo_cierre']=='aceptada')const Text('Registro histórico. No equivale a una confirmación de Linix ni acredita desembolso, compra o cartera verde verificada.'),
+          if(actual!=null)_boton('Descargar propuesta emitida',()=>_descargar(actual),principal:false),
         ]);
       }
-      final faltantes=_lista(_mapa(actual?['detalle'])['lineas']).where((l)=>l['estado_ambiental']!='elegible').length;
+      final sim=simulacion;
+      final cobertura=_mapa(sim['cobertura_simulada']);
       return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Financiación viable · Propuesta V${actual?['numero_version']}',style:TextStyle(color:Global.text,fontWeight:FontWeight.w600)),
-        const SizedBox(height:8),
-        if(faltantes>0)Text('Pendiente: $faltantes equipo(s) requieren elegibilidad técnica antes de cerrar como verde.',
-          style:const TextStyle(color:Colors.orange)),
-        const SizedBox(height:8),_campo(observacion,'Observación de aceptación'),
-        const SizedBox(height:10),
-        _boton('Aceptar y cerrar',faltantes>0?null:()=>_accion('/aceptar',{'observacion':observacion.text})),
+        _resumenPropuestaFinanciera(actual),
+        Text('Cierre financiero efectivo · Próximamente',style:TextStyle(color:Global.primary,fontWeight:FontWeight.w700,fontSize:16)),
+        const Text('Pendiente de integración con Linix. No se genera ningún cierre financiero real.'),
+        if(simulacionDisponible&&sim['estado']=='viable_simulado')...[
+          const Divider(),
+          Text(sim['finalizada']==true?'Recorrido simulado finalizado · SOLO DEMO':'Cierre simulado · SOLO DEMO',style:TextStyle(color:Global.primary,fontWeight:FontWeight.w700,fontSize:16)),
+          Text('Recursos propios simulados: ${pesos(cobertura['recursos_propios_confirmados'])}'),
+          Text('Crédito simulado: ${pesos(cobertura['credito_aprobado'])}'),
+          Text('Monto pendiente simulado: ${pesos(cobertura['faltante'])}'),
+          const SizedBox(height:10),
+          const Text('No constituye una aprobación de crédito, desembolso, compra ni cartera verde. El proceso real queda pendiente de integración.'),
+          const SizedBox(height:10),
+          Wrap(spacing:10,runSpacing:8,children:[
+            if(sim['puede_simular_cierre']==true)_boton('Finalizar recorrido simulado',()=>_accion('/aceptar',{'simulacion':true})),
+            _boton('Volver al simulador',()=>setState(()=>editarSimulacion=true),principal:false),
+          ]),
+        ],
       ]);
     }
     return const Text('El proceso todavía no está en una etapa comercial.');
@@ -750,7 +1007,7 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
         child:Row(children:[
           IconButton(tooltip:'Volver',onPressed:widget.onBack,icon:const Icon(Icons.arrow_back)),
           const SizedBox(width:4),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text('Negociación verde · Paso $paso de 8',style:TextStyle(color:Global.text,fontSize:17,fontWeight:FontWeight.bold)),
+            Text(pasoReal==7&&paso==8?'Negociación verde · Paso 8 simulado (DEMO)':'Negociación verde · Paso $paso de 8',style:TextStyle(color:Global.text,fontSize:17,fontWeight:FontWeight.bold)),
             Text(_texto(p['nombre_mipyme'],'Empresa'),maxLines:1,overflow:TextOverflow.ellipsis,
               style:TextStyle(color:Global.textSecondary,fontSize:12)),
           ])),
@@ -763,7 +1020,7 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
           border:Border.all(color:Global.textSecondary.withOpacity(.16))),
           child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Row(children:[
-              Expanded(child:Text(etiquetas[paso-1],style:TextStyle(color:Global.text,fontWeight:FontWeight.w700,fontSize:16))),
+              Expanded(child:Text(pasoReal==7&&paso==8?'Cierre simulado (DEMO)':etiquetas[paso-1],style:TextStyle(color:Global.text,fontWeight:FontWeight.w700,fontSize:16))),
               TextButton(onPressed:widget.onDiagnostico,child:const Text('Ver diagnóstico')),
             ]),const Divider(),
             if(cargando)const LinearProgressIndicator()
@@ -780,8 +1037,8 @@ class _NegociacionIntegralPanelState extends State<NegociacionIntegralPanel> {
                 trailing:prop['estado']=='presentada'?
                   TextButton(onPressed:()=>_descargar(prop),child:const Text('PDF')):null),
             for(final e in _lista(info['historial']))
-              ListTile(dense:true,title:Text(_texto(e['accion']).replaceAll('_',' ')),
-                subtitle:Text(_texto(e['created_at']))),
+              ListTile(dense:true,title:Text(tituloHistorialFve(e)),
+                subtitle:Text(detalleHistorialFve(e))),
           ])
         ],
       ])),

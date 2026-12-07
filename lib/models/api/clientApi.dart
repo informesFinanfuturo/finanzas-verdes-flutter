@@ -7,7 +7,8 @@ import 'package:finanzas_verdes/main.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
+import 'package:finanzas_verdes/services/empresa_revision.dart';
 
 Future<void> createClientApi({
   required String documento,
@@ -193,6 +194,7 @@ Future<Map<String, dynamic>> getClientDetailApi({
   try {
     final response = await http.get(
       uri,
+      timeout: const Duration(seconds: 30),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
@@ -236,6 +238,7 @@ Future<void> createMipymeApi({
   double? ingresos,
   double? egresos,
   String? codigoCiiu,
+  Map<String, dynamic>? trayectoriaEmpresarial,
 }) async {
   final uri = Uri.parse('${Global.baseUrl}client/mipyme');
   final token = GetStorage().read("token");
@@ -264,6 +267,7 @@ Future<void> createMipymeApi({
         if (ingresos != null) 'ingresos': ingresos,
         if (egresos != null) 'egresos': egresos,
         if (codigoCiiu != null) 'codigo_ciiu': codigoCiiu,
+        if (trayectoriaEmpresarial != null) 'trayectoria_empresarial': trayectoriaEmpresarial,
       }),
     );
 
@@ -597,6 +601,7 @@ Future<void> createClientWithMipymeApi({
   int? estrato,
   String? tipoFactura, // FVE_FACTURA_COMERCIAL_20261114
   Map<String, dynamic>? horarioOperacion,
+  Map<String, dynamic>? trayectoriaEmpresarial,
 
   // ✅ EXTRA
   String? tipoRelacion,
@@ -640,6 +645,7 @@ Future<void> createClientWithMipymeApi({
         'estrato': estrato,
         'tipo_factura': tipoFactura,
         'horario_operacion': horarioOperacion,
+        if (trayectoriaEmpresarial != null) 'trayectoria_empresarial': trayectoriaEmpresarial,
         'tipo_persona': tipo_persona,
         'tipo_empresa': tipo_empresa,
 
@@ -697,6 +703,7 @@ Future<void> createClientWithMipymeApi({
 Future<void> updateMipymeApi({
   required int idMipyme,
   required int updatedBy,
+  required String revisionEmpresa,
 
   String? nombreMipyme,
   String? nit,
@@ -717,19 +724,26 @@ Future<void> updateMipymeApi({
   int? estrato,
   String? tipoFactura, // FVE_FACTURA_COMERCIAL_20261114
   Map<String, dynamic>? horarioOperacion,
+  Map<String, dynamic>? trayectoriaEmpresarial,
+  int? idEmpresarioTrayectoria,
   String? estado,
 }) async {
+  if (parseEmpresaRevision(revisionEmpresa) == null) {
+    throw StateError('Actualiza la ficha de la empresa antes de guardar.');
+  }
   final uri = Uri.parse('${Global.baseUrl}client/mipyme/$idMipyme');
   final token = GetStorage().read("token");
 
   try {
     final response = await http.patch(
       uri,
+      timeout: const Duration(seconds: 30),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
       },
       body: jsonEncode({
+        'revision_empresa': revisionEmpresa,
         'nombre_mipyme': nombreMipyme,
         'nit': nit,
         if (sectorEconomico != null)
@@ -753,6 +767,10 @@ Future<void> updateMipymeApi({
 
         'tipo_factura': tipoFactura,
         'horario_operacion': horarioOperacion,
+        if (trayectoriaEmpresarial != null) ...{
+          'trayectoria_empresarial': trayectoriaEmpresarial,
+          'id_empresario_trayectoria': idEmpresarioTrayectoria,
+        },
 
         'updated_by': updatedBy,
       }),
@@ -764,11 +782,10 @@ Future<void> updateMipymeApi({
     }
 
     if (response.statusCode == 401) {
-      controller.logOut();
-      return;
+      throw http.ClientException('La sesión no autorizó el guardado.');
     }
 
-    if (response.statusCode == 400 || response.statusCode == 404) {
+    if ([400, 403, 404, 409].contains(response.statusCode)) {
       final data = jsonDecode(response.body);
       throw Exception(data['error'] ?? 'Error al actualizar mipyme');
     }

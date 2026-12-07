@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 class FveNegociacionException implements Exception {
   final String mensaje;
@@ -20,10 +20,9 @@ class FveNegociacionApi {
     late http.Response r;
     try {
       if(metodo == 'POST') {
-        r = await http.post(uri,headers:headers,body:jsonEncode(datos ?? {}))
-            .timeout(const Duration(seconds:45));
+        r = await http.post(uri,headers:headers,body:jsonEncode(datos ?? {}), timeout: const Duration(seconds: 45));
       } else {
-        r = await http.get(uri,headers:headers).timeout(const Duration(seconds:45));
+        r = await http.get(uri,headers:headers, timeout: const Duration(seconds: 45));
       }
     } catch(e) {
       throw FveNegociacionException('No hay conexion con FVE. Verifica internet e intentalo de nuevo.');
@@ -53,7 +52,7 @@ class FveNegociacionApi {
     late http.Response r;
     try {
       r=await http.get(Uri.parse('${Global.baseUrl}fve/procesos/$idProceso/negociacion/propuestas/$idPropuesta$extra'),
-        headers:{'Authorization':'Bearer $token'}).timeout(const Duration(seconds:90));
+        headers:{'Authorization':'Bearer $token'}, timeout: const Duration(seconds: 90));
     }catch(_){throw FveNegociacionException('No se pudo obtener el PDF. Comprueba la conexion.');}
     if(r.statusCode != 200) {
       String mensaje = 'No se pudo obtener el PDF (HTTP ${r.statusCode}).';

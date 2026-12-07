@@ -1,3 +1,5 @@
+import 'package:finanzas_verdes/services/local_form_draft.dart';
+import 'package:finanzas_verdes/services/empresa_revision.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -6,6 +8,8 @@ import 'package:finanzas_verdes/controllers/ClientController.dart';
 import 'package:finanzas_verdes/main.dart';
 import 'package:finanzas_verdes/models/api/clientApi.dart';
 import 'package:finanzas_verdes/views/asesor/client/mipyme/horarioOperacionEmpresa.dart';
+import 'package:finanzas_verdes/views/asesor/client/mipyme/trayectoriaEmpresa.dart';
+import 'package:finanzas_verdes/views/asesor/client/mipyme/botonDocumentoComoNit.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/models/api/servicesApi.dart';
 import 'package:finanzas_verdes/utils/WidgetsApp.dart';
@@ -55,10 +59,55 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
   final ciiuDisplayCtrl = TextEditingController();
   String? _sectorEconomicoSeleccionado;
   Map<String, dynamic>? _horarioOperacion;
+  final _trayectoriaKey = GlobalKey<TrayectoriaEmpresaEditorState>();
+  Map<String, dynamic>? _trayectoriaInicial;
   // FVE_FIX_CIIU_BARRIO_EDIT_20261113
   String tipoPersona = 'Natural';
 
   bool loading = false;
+  String _savePhase = 'Guardando...';
+  LocalFormDraft? _borrador;
+  int _revisionHorarioBorrador = 0;
+  String? _revisionEmpresa;
+  int? _idEmpresaEdicion;
+
+  Map<String,dynamic> _capturarBorrador() => {
+    'nombre':nombreMipymeCtrl.text,'nit':nitCtrl.text,'direccion':direccionCtrl.text,
+    'descripcion':descripcionCtrl.text,'empleados':empleadosCtrl.text,
+    'ciiu':ciiuCtrl.text,'ciiu_nombre':ciiuDisplayCtrl.text,'sector':_sectorEconomicoSeleccionado,
+    'barrio_otro':barrioOtroCtrl.text,'departamento':selectedDepartamento,
+    'municipio':selectedMunicipio,'barrio':selectedBarrio,'estrato':selectedEstrato,
+    'tipo_empresa':selectedTipoEmpresa,'tipo_persona':tipoPersona,
+    'horario':_horarioOperacion,'trayectoria':_trayectoriaKey.currentState?.valoresBorrador(),
+  };
+
+  void _restaurarBorrador(Map<String,dynamic> data) {
+    if (!mounted || loading) return;
+    setState(() {
+      nombreMipymeCtrl.text = data['nombre'] as String? ?? '';
+      nitCtrl.text = data['nit'] as String? ?? '';
+      direccionCtrl.text = data['direccion'] as String? ?? '';
+      descripcionCtrl.text = data['descripcion'] as String? ?? '';
+      empleadosCtrl.text = data['empleados'] as String? ?? '';
+      ciiuCtrl.text = data['ciiu'] as String? ?? '';
+      ciiuDisplayCtrl.text = data['ciiu_nombre'] as String? ?? '';
+      _sectorEconomicoSeleccionado = data['sector'] as String?;
+      barrioOtroCtrl.text = data['barrio_otro'] as String? ?? '';
+      selectedDepartamento = data['departamento'] as String?;
+      selectedMunicipio = data['municipio'] as String?;
+      selectedBarrio = data['barrio'] as String?;
+      selectedEstrato = data['estrato'] as int?;
+      selectedTipoEmpresa = data['tipo_empresa'] as String?;
+      tipoPersona = data['tipo_persona'] as String? ?? tipoPersona;
+      final horario = data['horario'];
+      _horarioOperacion = horario is Map ? Map<String,dynamic>.from(horario) : null;
+      _revisionHorarioBorrador++;
+    });
+    final trayectoria = data['trayectoria'];
+    if (trayectoria is Map) _trayectoriaKey.currentState?.restaurarBorrador(Map<String,dynamic>.from(trayectoria));
+    markAsChanged();
+  }
+
 
   final ClientController clientController = Get.find<ClientController>();
 
@@ -77,6 +126,7 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
 
   @override
   void dispose() {
+    _borrador?.close();
     nombreMipymeCtrl.removeListener(markAsChanged);
     nitCtrl.removeListener(markAsChanged);
     direccionCtrl.removeListener(markAsChanged);
@@ -110,6 +160,8 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
       clientController.Client["mipyme"] ?? {},
     );
 
+    _revisionEmpresa = parseEmpresaRevision(mipyme['revision_empresa']);
+    _idEmpresaEdicion = int.tryParse('${mipyme['id_mipyme'] ?? ''}');
     nombreMipymeCtrl.text = mipyme["nombre_mipyme"]?.toString() ?? '';
     nitCtrl.text = mipyme["nit"]?.toString() ?? '';
     final departamentoGuardado = mipyme['departamento']?.toString().trim();
@@ -142,6 +194,8 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
     direccionCtrl.text = mipyme["direccion"]?.toString() ?? '';
     ciiuCtrl.text = mipyme["codigo_ciiu"]?.toString() ?? '';
     _sectorEconomicoSeleccionado = mipyme['sector_economico']?.toString();
+    final trayectoria = mipyme['trayectoria_empresarial'];
+    _trayectoriaInicial = trayectoria is Map ? Map<String, dynamic>.from(trayectoria) : null;
     final horarioGuardado = mipyme['horario_operacion'];
     _horarioOperacion = horarioGuardado is Map
         ? Map<String, dynamic>.from(horarioGuardado) : null;
@@ -165,6 +219,13 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
 
     controller.hasUnsavedChanges.value = false;
     _loadCiiuDisplayName();
+    final id = _idEmpresaEdicion;
+    if (id != null) {
+      _borrador = LocalFormDraft(company:id, form:'empresa-v1', baseline:empresaDraftBaseline(mipyme),
+        capture:_capturarBorrador, restore:_restaurarBorrador,
+        canCapture:()=>mounted && _trayectoriaKey.currentState!=null && controller.hasUnsavedChanges.value);
+      WidgetsBinding.instance.addPostFrameCallback((_) { if(mounted) _borrador?.open(context); });
+    }
   }
 
   @override
@@ -235,8 +296,11 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
                             key: _formKey,
                             child: Column(
                               children: [
-                                _buildMipymeSection(),
+                                ExcludeFocus(excluding: loading, child: AbsorbPointer(
+                                  absorbing: loading, child: _buildMipymeSection(),
+                                )),
                                 const SizedBox(height: 24),
+                                DraftStatus(_borrador),
                                 _buildSubmitButton(),
                               ],
                             ),
@@ -288,17 +352,30 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (loading || !_formKey.currentState!.validate()) return;
 
     final barrioFinal = selectedBarrio == "Otro"
         ? barrioOtroCtrl.text.trim()
         : selectedBarrio;
 
-    setState(() => loading = true);
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() { loading = true; _savePhase = 'Protegiendo borrador...'; });
 
     try {
+      await _borrador?.flush();
+      if (!mounted) return;
+      setState(() => _savePhase = 'Enviando cambios...');
+      final revision = _revisionEmpresa;
+      final id = _idEmpresaEdicion;
+      if (revision == null || id == null) {
+        throw StateError('Actualiza la ficha de la empresa antes de guardar. Tus cambios siguen en el formulario.');
+      }
+      if (id != int.tryParse('${clientController.Client["mipyme"]?["id_mipyme"]}')) {
+        throw StateError('La empresa seleccionada cambió. No se envió el formulario.');
+      }
       await updateMipymeApi(
-        idMipyme: clientController.Client["mipyme"]["id_mipyme"],
+        idMipyme: id,
+        revisionEmpresa: revision,
         updatedBy: controller.User["id_usuario"],
         nombreMipyme: nombreMipymeCtrl.text.trim().isEmpty
             ? null
@@ -325,12 +402,23 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
             ? null
             : (selectedEstrato == 0 ? 'Comercial' : 'Residencial'),
         horarioOperacion: _horarioOperacion,
+        trayectoriaEmpresarial: _trayectoriaKey.currentState!.captura(),
+        idEmpresarioTrayectoria: clientController.Client["user"]["id_usuario"],
       );
 
-      controller.hasUnsavedChanges.value = false;
-      await clientController.refreshClient();
       if (!mounted) return;
-      controller.backPage();
+      setState(() => _savePhase = 'Actualizando ficha...');
+      controller.hasUnsavedChanges.value = false;
+      await _borrador?.saved();
+      if (!mounted) return;
+      try {
+        final detail = await getClientDetailApi(idUsuario: clientController.Client['user']['id_usuario']);
+        if (!mounted) return;
+        clientController.setClient(detail);
+        await controller.backPage();
+      } catch (_) {
+        if (mounted) Get.snackbar('Cambios guardados', 'La empresa se guardó. Regresa al listado y actualiza la información.');
+      }
     } catch (e) {
       Get.snackbar(
         'Error',
@@ -510,6 +598,29 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
     );
   }
 
+  Widget _buildNitField() {
+    final usuario = clientController.Client['user'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _input(
+          nitCtrl,
+          'NIT',
+          Icons.confirmation_number_outlined,
+          required: false,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        ),
+        BotonDocumentoComoNit(
+          documento: usuario is Map ? usuario['documento'] : null,
+          tipoPersona: tipoPersona,
+          nitController: nitCtrl,
+          habilitado: !loading,
+        ),
+      ],
+    );
+  }
+
   Widget _buildMipymeSection() {
     return Container(
       width: double.infinity,
@@ -547,14 +658,7 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
                 required: false,
               ),
 
-              _input(
-                nitCtrl,
-                'NIT',
-                Icons.confirmation_number_outlined,
-                required: false,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              ),
+              _buildNitField(),
 
               _buildTipoPersonaField(),
 
@@ -597,11 +701,20 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
 
           const SizedBox(height: 16),
           HorarioOperacionEmpresa(
+            key: ValueKey(_revisionHorarioBorrador),
             inicial: _horarioOperacion,
             onChanged: (v) {
               _horarioOperacion = v;
               markAsChanged();
             },
+          ),
+          const SizedBox(height: 16),
+
+          TrayectoriaEmpresaEditor(
+            key: _trayectoriaKey,
+            inicial: _trayectoriaInicial,
+            onChanged: markAsChanged,
+            habilitado: !loading,
           ),
           const SizedBox(height: 16),
 
@@ -803,7 +916,7 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
                         ),
                       )
                     : const Icon(Icons.save_outlined),
-                label: Text(loading ? 'Guardando...' : 'Guardar cambios'),
+                label: Text(loading ? _savePhase : 'Guardar cambios'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Global.primary,
                   foregroundColor: Colors.white,
@@ -1115,20 +1228,20 @@ class _EditmipymeasesorState extends State<Editmipymeasesor> {
                         top: Radius.circular(24),
                       ),
 
-                      // Cristal oscuro / acrílico claro.
+                      // Degradado opaco oscuro / claro.
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: isDark
                             ? [
-                                const Color(0xFF153240).withOpacity(0.88),
-                                const Color(0xFF071C29).withOpacity(0.82),
-                                const Color(0xFF0A2431).withOpacity(0.90),
+                                const Color(0xFF153240),
+                                const Color(0xFF071C29),
+                                const Color(0xFF0A2431),
                               ]
                             : [
-                                Colors.white.withOpacity(0.96),
-                                const Color(0xFFF5F8FA).withOpacity(0.92),
-                                const Color(0xFFE7EFF3).withOpacity(0.94),
+                                Colors.white,
+                                const Color(0xFFF5F8FA),
+                                const Color(0xFFE7EFF3),
                               ],
                       ),
 

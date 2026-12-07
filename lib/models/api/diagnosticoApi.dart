@@ -6,7 +6,7 @@ import 'package:finanzas_verdes/main.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:http/http.dart' as http;
+import 'package:finanzas_verdes/services/session_http.dart' as http;
 
 Future<Map> generarYSyncDiagnosticosApi({
   required int idMipyme,
@@ -293,7 +293,7 @@ getAlternativasActivoDiagnosticoApi({
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
       },
-    ).timeout(const Duration(seconds: 25));
+     timeout: const Duration(seconds: 25));
 
     // No ejecutar jsonDecode si el servidor devolvio HTML (404 de Express,
     // un proxy, una pagina de login o un servidor equivocado).
@@ -368,7 +368,7 @@ Future<Map<String, dynamic>> vincularActivoDiagnosticoApi({
       if (idActivoReal != null) 'id_activo_real': idActivoReal,
       if (crearDesdeDiagnostico) 'crear_desde_diagnostico': true,
     }),
-  ).timeout(const Duration(seconds: 25));
+   timeout: const Duration(seconds: 25));
   Map<String,dynamic> data = {};
   try {
     final decoded=jsonDecode(response.body);

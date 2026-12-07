@@ -74,8 +74,16 @@ class CampoTecnicoVerde extends StatelessWidget {
     switch (codigo) {
       case 'consumo_actual_kwh_mes': return 'kWh/mes';
       case 'consumo_actual_kwh_ciclo': return 'kWh/ciclo';
+      case 'capacidad_actual_btu_h': return 'BTU/h';
+      case 'capacidad_actual_kg': return 'kg';
+      case 'tamano_actual_pulgadas': return 'pulgadas';
+      case 'caudal_aire_actual_m3_h': return 'm³/h';
+      case 'consumo_actual_l_ciclo': return 'L/ciclo';
+      case 'ciclos_dia': return 'ciclos/día';
+      case 'descarga_solidos_actual_l':
+      case 'descarga_liquidos_actual_l':
+      case 'descarga_anterior_l': return 'L/descarga';
       case 'capacidad_actual_l': return 'litros';
-      case 'descarga_anterior_l': return 'litros';
       case 'caudal_anterior_l_min': return 'L/min';
       case 'potencia_anterior_w': return 'W';
       case 'horas_dia': return 'h/día';
@@ -87,6 +95,10 @@ class CampoTecnicoVerde extends StatelessWidget {
   }
 
   static String _etiqueta(Map<String, dynamic> campo) {
+    switch (campo['codigo']) {
+      case 'consumo_actual_l_ciclo': return 'Agua por ciclo (L)';
+      case 'consumo_actual_kwh_ciclo': return 'Energía por ciclo (kWh)';
+    }
     final original = campo['etiqueta']?.toString() ?? 'Dato técnico';
     final unidad = _unidad(campo['codigo']?.toString() ?? '');
     if (unidad == null) return original;
@@ -100,6 +112,24 @@ class CampoTecnicoVerde extends StatelessWidget {
     final numeric = _esNumero(campo);
     final entero = _esEntero(campo);
     final unidad = _unidad(campo['codigo']?.toString() ?? '');
+    final opciones = campo['opciones'];
+    if (opciones is List && !numeric) {
+      final valores = <String>{for (final x in opciones) x.toString(),
+        if (controller.text.trim().isNotEmpty) controller.text.trim()};
+      return DropdownButtonFormField<String>(
+        key: ValueKey('${campo['codigo']}-${controller.text}'),
+        initialValue: controller.text.trim().isEmpty ? null : controller.text.trim(),
+        isExpanded: true,
+        items: [for (final v in valores) DropdownMenuItem(value: v,
+          child: Text(v, overflow: TextOverflow.ellipsis)),
+          const DropdownMenuItem(value: '', child: Text('No se conoce'))],
+        onChanged: (v) { controller.text = v ?? ''; onChanged?.call(controller.text); },
+        validator: (v) => validar(campo, v, obligatorio: obligatorio),
+        decoration: InputDecoration(labelText: _etiqueta(campo), filled: true,
+          fillColor: tema.colorScheme.surface,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+      );
+    }
     return TextFormField(
       controller: controller,
       onChanged: onChanged,
@@ -116,7 +146,8 @@ class CampoTecnicoVerde extends StatelessWidget {
             ? 'Ej. 2022'
             : numeric ? '0' : 'Escribe el dato',
         helperText: obligatorio ? 'Necesario para revisar el reemplazo' : null,
-        suffixText: unidad,
+        suffixText: const ['consumo_actual_l_ciclo', 'consumo_actual_kwh_ciclo']
+            .contains(campo['codigo']) ? null : unidad,
         suffixStyle: TextStyle(color: tema.colorScheme.onSurface.withOpacity(0.65)),
         filled: true,
         fillColor: tema.colorScheme.surface,

@@ -20,11 +20,30 @@ class _LoginState extends State<Login> {
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
   bool showPassword = false;
+  bool showMfa = false;
+  bool busy = false;
+  final mfaController = TextEditingController();
+  Future<void> submit() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final needsFactor = await loginUserApi(email: emailController.text,
+        password: passwordController.text, mfaCode: showMfa ? mfaController.text.trim() : null);
+      if (!mounted) return;
+      setState(() => showMfa = showMfa || needsFactor);
+      mfaController.clear();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
   final FocusNode emailFocus = FocusNode();
   final FocusNode passwordFocus = FocusNode();
 
   @override
   void dispose() {
+    emailController.dispose();
+    passwordController.dispose();
+    mfaController.dispose();
     emailFocus.dispose();
     passwordFocus.dispose();
     super.dispose();
@@ -189,13 +208,20 @@ class _LoginState extends State<Login> {
                                         ),
                                       ),
                                     ),
-                                    onSubmitted: (_) async {
-                                      await loginUserApi(email: emailController.text, password: passwordController.text);
-                                    },
+                                    onSubmitted: (_) => submit(),
                                   ),
 
                                   const SizedBox(height: 10),
 
+                                  if (showMfa) ...[
+                                    const SizedBox(height: 10),
+                                    TextField(controller: mfaController, enabled: !busy,
+                                      obscureText: true, autocorrect: false, enableSuggestions: false,
+                                      maxLength: 35, onSubmitted: (_) => submit(),
+                                      decoration: const InputDecoration(labelText: 'Código de verificación o recuperación',
+                                        helperText: 'Usa tu aplicación de autenticación o un código guardado.',
+                                        helperMaxLines: 2, border: OutlineInputBorder())),
+                                  ],
                                   // ❓ Forgot password
                                   Align(
                                     alignment: Alignment.centerRight,
@@ -219,9 +245,7 @@ class _LoginState extends State<Login> {
                                   const SizedBox(height: 30),
                                   
                                   InkWell(
-                                    onTap: () async {
-                                      await loginUserApi(email: emailController.text, password: passwordController.text);
-                                    },
+                                    onTap: busy ? null : submit,
                                     child: Container(
                                       height: 50,
                                       decoration: Wapp.ButtonDecorationGradient(

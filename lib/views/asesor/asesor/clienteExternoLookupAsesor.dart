@@ -5,6 +5,7 @@ import 'package:finanzas_verdes/views/asesor/asesor/createCalendarioAsesor.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:get/get.dart';
 
 
 class ClienteExternoLookupAsesor
@@ -679,9 +680,18 @@ class _ClienteExternoLookupAsesorState
 
 
   @override
-  Widget build(
-      BuildContext context,
-      ) {
+  Widget build(BuildContext context) {
+    return Obx(() => _buildContent(context));
+  }
+
+  Widget _buildContent(BuildContext context) {
+    // Capturar los colores dentro del Obx: LayoutBuilder se ejecuta
+    // posteriormente y no debe depender de una lectura no observada.
+    final primary = Global.primary;
+    final foreground = ThemeData.estimateBrightnessForColor(primary) ==
+            Brightness.dark
+        ? Colors.white
+        : Colors.black;
 
     final cliente =
     resultado?[
@@ -861,7 +871,7 @@ class _ClienteExternoLookupAsesorState
 
                     icon:
                     buscando
-                        ? const SizedBox(
+                        ? SizedBox(
                       width:
                       18,
                       height:
@@ -871,7 +881,7 @@ class _ClienteExternoLookupAsesorState
                         strokeWidth:
                         2,
                         color:
-                        Colors.white,
+                        foreground,
                       ),
                     )
                         : const Icon(
@@ -894,7 +904,9 @@ class _ClienteExternoLookupAsesorState
                         54,
                       ),
                       backgroundColor:
-                      Global.primary,
+                      primary,
+                      foregroundColor:
+                      foreground,
                     ),
 
                   );
@@ -1109,7 +1121,9 @@ class _ClienteExternoLookupAsesorState
                 style:
                 FilledButton.styleFrom(
                   backgroundColor:
-                  Global.primary,
+                  primary,
+                  foregroundColor:
+                  foreground,
                   minimumSize:
                   const Size(
                     160,
