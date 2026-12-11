@@ -1,4 +1,5 @@
 import 'package:finanzas_verdes/services/registro_revision.dart';
+import 'package:finanzas_verdes/services/activo_analisis_segundo_plano.dart';
 import 'package:finanzas_verdes/app/routes/subrutes/asesorRoutes.dart';
 import 'package:finanzas_verdes/controllers/ClientController.dart';
 import 'package:finanzas_verdes/main.dart';
@@ -289,6 +290,17 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
     );
   }
 
+  bool get _esAltaNueva => int.tryParse('${clientController.Activo['id_activo'] ?? ''}') == null;
+
+  static const _pendienteIA = 'Pendiente de identificar';
+  bool get _identificacionIncompleta =>
+      nombreCtrl.text.trim().isEmpty ||
+      (tipoSeleccionado?.trim().isNotEmpty != true);
+  String get _nombreParaRegistro =>
+      _identificacionIncompleta ? _pendienteIA : nombreCtrl.text.trim();
+  String get _tipoParaRegistro =>
+      _identificacionIncompleta ? _pendienteIA : tipoSeleccionado!.trim();
+
   // Alta y edicion comparten esta misma pantalla. No se crea un activo
   // hasta pulsar Guardar o Subir imagen.
   Future<int> _asegurarActivoCreado() async {
@@ -297,11 +309,8 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
     );
     if (existente != null && existente > 0) return existente;
 
-    final nombre = nombreCtrl.text.trim();
-    final tipo = tipoSeleccionado?.trim();
-    if (nombre.isEmpty || tipo == null || tipo.isEmpty) {
-      throw StateError('Indica el nombre y el tipo de activo antes de continuar.');
-    }
+    final nombre = _nombreParaRegistro;
+    final tipo = _tipoParaRegistro;
 
     final nuevo = await createActivoApi(
       nombre: nombre,
@@ -336,8 +345,8 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
       idActivo: idActivo,
       revisionRegistro: _registroRevision.requiredValue,
       updatedBy: controller.User['id_usuario'],
-      nombre: nombreCtrl.text.trim(),
-      tipo: tipoSeleccionado,
+      nombre: _nombreParaRegistro,
+      tipo: _tipoParaRegistro,
       descripcion: descripcionCtrl.text.trim().isEmpty
           ? null
           : descripcionCtrl.text.trim(),
@@ -359,6 +368,15 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
 
   Future<void> _submit() async {
     if (loading || uploadingImage) return;
+    if (_esAltaNueva) {
+      if (selectedImage == null) {
+        Get.snackbar('Falta evidencia',
+            'Toma primero las fotografias del activo para identificarlo.');
+        return;
+      }
+      await _uploadImage();
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
 
     // El cambio de idActivo al crear provoca una recarga de la ficha FVE.
@@ -432,13 +450,17 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
 
     final existente = int.tryParse('${clientController.Activo['id_activo'] ?? ''}');
     final guardarDatos = !soloAdjunto || existente == null || existente <= 0;
-    // Un activo nuevo conserva los requisitos del flujo de carga existente.
-    if (guardarDatos && !(_formKey.currentState?.validate() ?? false)) {
+    // Al crear desde fotografias, la IA identifica nombre y categoria.
+    // Para un activo ya registrado mantenemos las validaciones originales.
+    if (guardarDatos && !_esAltaNueva &&
+        !(_formKey.currentState?.validate() ?? false)) {
       controller.hasUnsavedChanges.value = true;
-      Get.snackbar(
-        'Datos obligatorios',
-        'Completa nombre, tipo y cantidad antes de subir la fotografia.',
-      );
+      Get.snackbar('Datos obligatorios', 'Revisa los datos del activo.');
+      return;
+    }
+    final cantidad = int.tryParse(cantidadCtrl.text.trim());
+    if (guardarDatos && (cantidad == null || cantidad < 1 || cantidad > 999)) {
+      Get.snackbar('Cantidad incorrecta', 'Indica una cantidad entre 1 y 999.');
       return;
     }
 
@@ -488,7 +510,22 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
       await clientController.refreshClient();
       if (!sigueActivo()) return;
       if (guardarDatos) controller.hasUnsavedChanges.value = false;
-      Get.snackbar('OK', 'Fotografia subida correctamente.');
+      final identificacionPendiente =
+          actualizado['nombre'] == _pendienteIA ||
+          actualizado['tipo'] == _pendienteIA;
+      if (identificacionPendiente &&
+          (actualizado['imagenes'] is List) &&
+          (actualizado['imagenes'] as List).isNotEmpty) {
+        AnalisisActivoSegundoPlano.iniciar(
+          idActivo: idActivo,
+          revisionRegistro: '${actualizado['revision_registro']}',
+          alFinalizar: () async { await clientController.refreshClient(); },
+        );
+        Get.snackbar('Fotografias guardadas',
+            'La IA identifica el activo mientras puedes continuar.');
+      } else {
+        Get.snackbar('OK', 'Fotografias subidas correctamente.');
+      }
     } catch (e) {
       if (!_editorActivo()) return;
       if (selectedImage != null) controller.hasUnsavedChanges.value = true;
@@ -682,6 +719,8 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
             ),
           ),
 
+          if (!_esAltaNueva && tipoSeleccionado != null &&
+              tipoSeleccionado != _pendienteIA) ...[
           const SizedBox(height: 16),
           FichaTecnicaVerdeActivo(
             key: ValueKey("fve_ia_${_revisionFveIA}"),
@@ -704,6 +743,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
               if (datos != null) _markAsChanged();
             },
           ),
+          ],
           const SizedBox(height: 16),
           if (clientController.Activo["id_activo"] !=
               null) ...[
@@ -752,7 +792,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
               nombreCtrl,
               'Nombre del activo',
               Icons.inventory_2_outlined,
-              required: true,
+              required: !_esAltaNueva,
             ),
             _buildAssetTypeField(),
           ],
@@ -823,7 +863,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
             Icons.category_outlined,
           ),
           validator: (value) {
-            if (value == null || value.isEmpty) {
+            if (!_esAltaNueva && (value == null || value.isEmpty)) {
               return 'Seleccione un tipo de activo';
             }
 
