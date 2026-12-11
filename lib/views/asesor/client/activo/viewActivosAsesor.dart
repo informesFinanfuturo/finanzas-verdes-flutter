@@ -1,3 +1,4 @@
+import 'package:finanzas_verdes/services/activo_analisis_segundo_plano.dart';
 import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -679,6 +680,13 @@ class _AssetCardState extends State<AssetCard> {
 
                     const SizedBox(height: 4),
 
+                    if (nombre == 'Pendiente de identificar' ||
+                        AnalisisActivoSegundoPlano.estado(
+                          int.tryParse('${widget.activo['id_activo']}') ?? -1) != 'sin iniciar')
+                      Text(
+                        'IA: ${AnalisisActivoSegundoPlano.estado(int.tryParse('${widget.activo['id_activo']}') ?? -1) == 'sin iniciar' ? 'pendiente de revisión' : AnalisisActivoSegundoPlano.estado(int.tryParse('${widget.activo['id_activo']}') ?? -1)}',
+                        style: GoogleFonts.poppins(fontSize: 11, color: Global.text),
+                      ),
                     Text(
                       tipo,
                       maxLines: 1,

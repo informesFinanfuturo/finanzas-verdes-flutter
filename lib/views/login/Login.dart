@@ -87,6 +87,8 @@ class _LoginState extends State<Login> {
                                   ),
                                 ],
                               ),
+                              child: AutofillGroup(
+                              onDisposeAction: AutofillContextAction.cancel,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
@@ -151,6 +153,8 @@ class _LoginState extends State<Login> {
                                   TextField(
                                     focusNode: emailFocus,
                                     controller: emailController,
+                                    keyboardType: TextInputType.emailAddress,
+                                    autofillHints: const [AutofillHints.username],
                                     textInputAction: TextInputAction.next,
                                     decoration: Wapp.TextFieldDecoration(
                                       Global.text,
@@ -166,6 +170,9 @@ class _LoginState extends State<Login> {
                                   TextField(
                                     focusNode: passwordFocus,
                                     controller: passwordController,
+                                    autofillHints: const [AutofillHints.password],
+                                    autocorrect: false,
+                                    enableSuggestions: false,
                                     textInputAction: TextInputAction.done,
                                     obscureText: !showPassword,
                                     decoration:
@@ -281,6 +288,7 @@ class _LoginState extends State<Login> {
                                     ),
                                   ),
                                 ],
+                              ),
                               ),
                             ),
                           ),

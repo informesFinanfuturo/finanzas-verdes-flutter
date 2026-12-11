@@ -14,6 +14,12 @@ class Takephotoactivo extends StatefulWidget {
 class _TakephotoactivoState extends State<Takephotoactivo> {
   CameraController? controller;
   bool takingPhoto = false;
+  bool switchingCamera = false;
+  List<CameraDescription> cameras = [];
+  final List<XFile> photos = [];
+  double zoom = 1.0;
+  double minZoom = 1.0;
+  double maxZoom = 1.0;
 
   static const double overlayWidth = 350;
   static const double overlayHeight = 550;
@@ -26,23 +32,52 @@ class _TakephotoactivoState extends State<Takephotoactivo> {
   }
 
   Future<void> initCamera() async {
-    final cameras = await availableCameras();
+    try {
+      cameras = await availableCameras();
+      if (cameras.isEmpty) throw StateError('No se encontró una cámara');
+      final back = cameras.where((c) => c.lensDirection == CameraLensDirection.back);
+      await _activate(back.isNotEmpty ? back.first : cameras.first);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No fue posible iniciar la cámara: $e')));
+    }
+  }
 
-    // ✅ cámara trasera si existe
-    final camera = cameras.firstWhere(
-          (c) => c.lensDirection == CameraLensDirection.back,
-      orElse: () => cameras.first,
-    );
+  Future<void> _activate(CameraDescription camera) async {
+    final old = controller;
+    final next = CameraController(camera, ResolutionPreset.high, enableAudio: false);
+    if (mounted) setState(() { switchingCamera = true; controller = null; });
+    await old?.dispose();
+    try {
+      await next.initialize();
+      minZoom = await next.getMinZoomLevel();
+      maxZoom = await next.getMaxZoomLevel();
+      zoom = minZoom;
+      if (!mounted) { await next.dispose(); return; }
+      setState(() { controller = next; switchingCamera = false; });
+    } catch (_) {
+      await next.dispose();
+      if (mounted) setState(() => switchingCamera = false);
+      rethrow;
+    }
+  }
 
-    controller = CameraController(
-      camera,
-      ResolutionPreset.max,
-      enableAudio: false,
-    );
+  Future<void> _switchCamera() async {
+    if (takingPhoto || switchingCamera || cameras.length < 2) return;
+    final current = controller?.description;
+    final options = cameras.where((c) => c.lensDirection != current?.lensDirection);
+    final next = options.isNotEmpty ? options.first : cameras.firstWhere(
+      (c) => c.name != current?.name, orElse: () => cameras.first);
+    try { await _activate(next); } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
 
-    await controller!.initialize();
-
-    if (mounted) setState(() {});
+  Future<void> _setZoom(double value) async {
+    if (controller?.value.isInitialized != true) return;
+    final bounded = value.clamp(minZoom, maxZoom).toDouble();
+    await controller!.setZoomLevel(bounded);
+    if (mounted) setState(() => zoom = bounded);
   }
 
   /// ✅ toma foto y devuelve SOLO lo del recuadro
@@ -59,7 +94,7 @@ class _TakephotoactivoState extends State<Takephotoactivo> {
       final croppedFile = await _cropToOverlay(originalFile);
 
       if (!mounted) return;
-      Navigator.pop(context, croppedFile);
+      setState(() => photos.add(croppedFile));
     } catch (e) {
       if (!mounted) return;
 
@@ -200,6 +235,33 @@ class _TakephotoactivoState extends State<Takephotoactivo> {
             ),
           ),
 
+          Positioned(
+            top: 125,
+            left: 16,
+            right: 16,
+            child: SafeArea(child: Row(children: [
+              IconButton(onPressed: () => Navigator.pop(context, List<XFile>.from(photos)),
+                icon: const Icon(Icons.close, color: Colors.white)),
+              Expanded(child: maxZoom > minZoom ? Slider(
+                value: zoom.clamp(minZoom, maxZoom).toDouble(), min: minZoom, max: maxZoom,
+                onChanged: takingPhoto ? null : (v) { _setZoom(v); },
+              ) : const SizedBox.shrink()),
+              Text('${zoom.toStringAsFixed(1)}x', style: const TextStyle(color: Colors.white)),
+              IconButton(onPressed: cameras.length < 2 ? null : _switchCamera,
+                icon: const Icon(Icons.cameraswitch, color: Colors.white)),
+            ])),
+          ),
+          Positioned(bottom: 98, left: 16, right: 16,
+            child: SafeArea(child: Row(children: [
+              Expanded(child: Text('${photos.length} fotos', style: const TextStyle(color: Colors.white))),
+              if (photos.isNotEmpty) TextButton.icon(
+                onPressed: () => setState(() => photos.removeLast()),
+                icon: const Icon(Icons.undo, color: Colors.white),
+                label: const Text('Deshacer', style: TextStyle(color: Colors.white))),
+              if (photos.isNotEmpty) FilledButton(
+                onPressed: () => Navigator.pop(context, List<XFile>.from(photos)),
+                child: const Text('Usar fotos')),
+            ]))),
           Positioned(
             bottom: 10,
             left: 0,

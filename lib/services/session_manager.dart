@@ -355,7 +355,7 @@ class SessionManager extends ChangeNotifier {
       tick();
       return true;
     } catch (_) {
-      if (generation == epoch) error = 'No fue posible comunicarse con el servidor. El formulario sigue abierto.';
+      if (generation == epoch) error = 'No fue posible comunicarse con el servidor. Intenta nuevamente.';
       return false;
     } finally {
       c?.close();
@@ -468,11 +468,11 @@ class _SessionLockState extends State<_SessionLock> {
               const SizedBox(height: 16),
               Text('La sesión de esta pestaña cambió', style: theme.textTheme.headlineSmall, textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              const Text('El formulario sigue abierto, pero no se enviarán operaciones con otra sesión. No se adoptarán automáticamente sus credenciales.', textAlign: TextAlign.center),
+              const Text('Sal de esta vista para usar la sesión vigente o volver a iniciar sesión.', textAlign: TextAlign.center),
               const SizedBox(height: 12),
               if (!confirmExit) TextButton(onPressed: () => setState(() => confirmExit = true), child: const Text('Salir de esta vista')),
               if (confirmExit) ...[
-                const Text('Al salir, se cerrará el formulario. Los borradores locales ya protegidos se conservan. Puedes recargar la página para recuperar la sesión vigente o volver a ingresar.'),
+                const Text('Los borradores locales ya protegidos se conservan. Puedes recargar la página para recuperar la sesión vigente o volver a ingresar.'),
                 TextButton(onPressed: () => setState(() => confirmExit = false), child: const Text('Volver')),
                 OutlinedButton(onPressed: session.leaveStaleTab, child: const Text('Confirmar salida de esta vista')),
               ],
@@ -487,11 +487,12 @@ class _SessionLockState extends State<_SessionLock> {
             Text(session.expiredAt(session._now().toUtc()) ? 'Tu sesión ha expirado' : 'Renovar sesión',
               style: theme.textTheme.headlineSmall, textAlign: TextAlign.center),
             const SizedBox(height: 12),
-            const Text('El formulario permanece abierto. Valida tu identidad para continuar. Si había una solicitud rechazada por vencimiento, se reintentará una sola vez.', textAlign: TextAlign.center),
+            const Text('Valida tu identidad para continuar. Si había una solicitud rechazada por vencimiento, se reintentará una sola vez.', textAlign: TextAlign.center),
             const SizedBox(height: 18),
             Text(session.identity?.email ?? '', textAlign: TextAlign.center),
             const SizedBox(height: 12),
             TextField(controller: password, obscureText: obscure, autofocus: true,
+              autofillHints: const [AutofillHints.password],
               enabled: !session.verifying, autocorrect: false, enableSuggestions: false, enableInteractiveSelection: false,
               onSubmitted: (_) => submit(), decoration: InputDecoration(labelText: 'Contraseña',
                 border: const OutlineInputBorder(), suffixIcon: IconButton(onPressed: () => setState(() => obscure = !obscure),

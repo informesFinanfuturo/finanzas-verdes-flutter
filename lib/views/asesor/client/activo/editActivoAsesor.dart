@@ -46,6 +46,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
   Map<String, dynamic>? _perfilUso;
 
   XFile? selectedImage;
+  final List<XFile> _fotosAdicionales = [];
   bool uploadingImage = false;
   bool _soloAdjuntoEnCurso = false;
 
@@ -462,15 +463,23 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
         if (!sigueActivo()) return;
       }
       etapa = 'subir la fotografia';
-      await uploadImagenActivoApi(
-        idActivo: idActivo,
-        createdBy: creadoPor,
-        image: imagen,
-      );
+      final lote = <XFile>[imagen, ..._fotosAdicionales];
+      for (final foto in lote) {
+        await uploadImagenActivoApi(
+          idActivo: idActivo,
+          createdBy: creadoPor,
+          image: foto,
+        );
+        if (foto == selectedImage) {
+          selectedImage = _fotosAdicionales.isEmpty ? null : _fotosAdicionales.removeAt(0);
+        } else {
+          _fotosAdicionales.remove(foto);
+        }
+      }
       if (!sigueActivo()) return;
       // La subida ya se confirmo; un fallo posterior de refresco no debe
       // dejar la misma foto disponible para duplicar la carga.
-      setState(() => selectedImage = null);
+      setState(() { selectedImage = null; _fotosAdicionales.clear(); });
 
       etapa = 'actualizar la galeria';
       final actualizado = await getActivoApi(idActivo: idActivo);
@@ -512,17 +521,21 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
       }
 
     } else {
-      final image = await Navigator.push(
+      final fotos = await Navigator.push<List<XFile>>(
         context,
-        MaterialPageRoute(
-          builder: (_) => Takephotoactivo(),
-        ),
+        MaterialPageRoute(builder: (_) => const Takephotoactivo()),
       );
-
-      if (image != null && _editorActivo() && !uploadingImage && !loading) {
+      if (fotos != null && fotos.isNotEmpty && _editorActivo() &&
+          !uploadingImage && !loading) {
         setState(() {
-          selectedImage = image;
+          if (selectedImage == null) {
+            selectedImage = fotos.first;
+            _fotosAdicionales.addAll(fotos.skip(1));
+          } else {
+            _fotosAdicionales.addAll(fotos);
+          }
         });
+        controller.hasUnsavedChanges.value = true;
       }
     }
   }
@@ -1557,6 +1570,8 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
           ),
 
           if (selectedImage != null) ...[
+            if (_fotosAdicionales.isNotEmpty)
+              Text('${_fotosAdicionales.length + 1} fotografías listas para subir'),
             const SizedBox(height: 12),
 
             Row(
@@ -1600,6 +1615,7 @@ class _EditactivoasesorState extends State<Editactivoasesor> {
                       : () {
                     setState(() {
                       selectedImage = null;
+                      _fotosAdicionales.clear();
                     });
                   },
                   tooltip: 'Quitar imagen',

@@ -10,6 +10,7 @@ import 'package:finanzas_verdes/models/api/userApi.dart';
 import 'package:finanzas_verdes/utils/WidgetsApp.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:finanzas_verdes/utils/clipboard_helper.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -1187,22 +1188,15 @@ class _NewuseradminState
           actions: [
             OutlinedButton.icon(
               onPressed: () async {
-                await Clipboard.setData(
-                  ClipboardData(
-                    text:
-                    temporaryPassword,
-                  ),
-                );
+                final copied = await copyTextSafely(temporaryPassword);
 
                 Get.snackbar(
-                  'Contraseña copiada',
-                  'La contraseña fue copiada al portapapeles.',
-                  snackPosition:
-                  SnackPosition.BOTTOM,
-                  margin:
-                  const EdgeInsets.all(
-                    16,
-                  ),
+                  copied ? 'Contraseña copiada' : 'No se pudo copiar',
+                  copied
+                      ? 'La contraseña fue copiada al portapapeles.'
+                      : 'Copia la contraseña manualmente seleccionándola.',
+                  snackPosition: SnackPosition.BOTTOM,
+                  margin: const EdgeInsets.all(16),
                 );
               },
               icon:

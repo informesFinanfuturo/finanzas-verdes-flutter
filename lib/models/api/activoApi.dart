@@ -305,10 +305,11 @@ Future<void> deleteImagenActivoApi({
 Future<void> analizarActivoApi({
   required int idActivo,
   required String revisionRegistro,
+  bool mostrarCarga = true,
 }) async {
   final uri = Uri.parse('${Global.baseUrl}activo/analizar/$idActivo');
   final token = GetStorage().read('token');
-  showLoadingDialog();
+  if (mostrarCarga) showLoadingDialog();
   try {
     final response = await http.post(
       uri,
@@ -351,7 +352,7 @@ Future<void> analizarActivoApi({
     final mensaje = mensajeIA ?? data['error']?.toString() ?? 'Error HTTP ${response.statusCode}';
     throw Exception(mensaje);
   } finally {
-    hideLoadingDialog();
+    if (mostrarCarga) hideLoadingDialog();
   }
 }
 Future<void> deleteActivoApi({

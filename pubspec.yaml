@@ -86,7 +86,6 @@ flutter:
    - lib/assets/marca/logo.png
    - lib/assets/finanfuturo/logo.png
 
-   - assets/fve/plantilla_empresa_fve.pptx
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
 

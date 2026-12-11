@@ -4,6 +4,7 @@ import 'package:finanzas_verdes/app/config/Global.dart';
 import 'package:finanzas_verdes/app/routes/routeNames.dart';
 import 'package:finanzas_verdes/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:finanzas_verdes/services/session_http.dart' as http;
@@ -87,6 +88,7 @@ Future<bool> loginUserApi({
           return false;
         }
 
+        TextInput.finishAutofillContext();
         fvSession.start(user, data['token'] as String);
         await controller.redirectToAndSave(
           user,
