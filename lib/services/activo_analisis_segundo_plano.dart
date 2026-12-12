@@ -25,8 +25,26 @@ class AnalisisActivoSegundoPlano {
     try {
       await analizarActivoApi(idActivo: idActivo,
         revisionRegistro: revisionRegistro, mostrarCarga: false);
-      _estados[idActivo] = 'completado';
-      Get.snackbar('Análisis completado', 'Activo $idActivo listo para revisar.');
+      // Una respuesta HTTP 200 no significa identificacion guardada.
+      // Releer lo persistido antes de comunicar el resultado al asesor.
+      final guardado = await getActivoApi(idActivo: idActivo);
+      final idGuardado = int.tryParse('${guardado['id_activo'] ?? ''}');
+      final fotos = guardado['imagenes'];
+      if (idGuardado != idActivo || fotos is! List || fotos.isEmpty) {
+        throw StateError('No se pudo verificar el activo y sus fotos en el servidor.');
+      }
+      final nombre = '${guardado['nombre'] ?? ''}'.trim();
+      final tipo = '${guardado['tipo'] ?? ''}'.trim();
+      final identificado = nombre.isNotEmpty && tipo.isNotEmpty &&
+          nombre != 'Pendiente de identificar' &&
+          tipo != 'Pendiente de identificar';
+      _estados[idActivo] = identificado ? 'completado' : 'pendiente de revisión';
+      Get.snackbar(
+        identificado ? 'Identificación guardada' : 'Identificación pendiente',
+        identificado
+            ? 'Activo $idActivo identificado y confirmado en el servidor.'
+            : 'Activo $idActivo y fotos guardados. La IA no pudo completar nombre y categoría.',
+      );
     } catch (e) {
       _estados[idActivo] = 'fallido';
       Get.snackbar('Análisis pendiente', 'Activo $idActivo: $e');

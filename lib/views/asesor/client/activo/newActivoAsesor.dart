@@ -229,21 +229,30 @@ class _NewactivoasesorState extends State<Newactivoasesor> {
               'El activo ya existe con ID $idActivo. Reintenta para subir las restantes. Error: $e');
         }
       }
+      // Antes de anunciar exito, verificar que el servidor devuelve
+      // exactamente este activo con todas las fotos ya subidas.
       final guardado = await getActivoApi(idActivo: idActivo);
+      final fotosEnServidor = guardado['imagenes'];
+      if (int.tryParse('${guardado['id_activo'] ?? ''}') != idActivo ||
+          fotosEnServidor is! List || fotosEnServidor.length < subidas) {
+        throw StateError('Activo $idActivo creado, pero no se pudo confirmar '
+            'la totalidad de las fotos en el servidor. Revisa el registro antes de reintentar.');
+      }
+
+      // Refrescar primero para que el activo provisional sea visible.
+      await clientController.refreshClient();
+      final revision = '${guardado['revision_registro'] ?? ''}';
+      if (revision.isEmpty) {
+        throw StateError('Activo $idActivo creado, pero sin revisión válida. '
+            'Revisa el registro antes de reintentar.');
+      }
       AnalisisActivoSegundoPlano.iniciar(
         idActivo: idActivo,
-        revisionRegistro: guardado['revision_registro'].toString(),
+        revisionRegistro: revision,
         alFinalizar: () async { await clientController.refreshClient(); },
       );
-      Get.snackbar('Activo registrado',
-        '$subidas fotos subidas. La IA continúa mientras registras otros activos.');
-
-      // ✅ refrescar cliente (para traer activos nuevos)
-      clientController.setClient(
-        await getClientDetailApi(
-          idUsuario: clientController.Client["user"]["id_usuario"],
-        ),
-      );
+      Get.snackbar('Activo guardado y verificado',
+        'Activo $idActivo: $subidas fotos confirmadas. Identificación IA en curso.');
 
       if(activo["id_activo"] != null){
         controller.backPage();
